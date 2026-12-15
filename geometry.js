@@ -6,6 +6,11 @@ let cursor=0;
 for(const item of instances){
  const {shape,x,y,z,k}=item,v=shape.vertices;
  item.first=cursor/8;item.n=v.length/8;
+ if(shape.low===undefined){
+  shape.low=Infinity;shape.high=-Infinity;
+  for(let i=2;i<v.length;i+=8){shape.low=Math.min(shape.low,v[i]);shape.high=Math.max(shape.high,v[i])}
+ }
+ item.low=z+shape.low;item.high=z+shape.high;
  for(let i=0;i<v.length;i+=8){
   const [dx,dy]=turnXY(v[i],v[i+1],k);
   detailData[cursor++]=x+dx;detailData[cursor++]=y+dy;detailData[cursor++]=z+v[i+2];

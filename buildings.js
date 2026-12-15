@@ -415,31 +415,27 @@ function twinPlant(rows){
  const length=rows[0].length/3,reach=41+16*(length-7);
  const view=composite(rows.map(row=>[0,1,2,3,length-3,length-2,length-1].flatMap(j=>
   [...row.slice(3*j,3*j+3),0,0,0,0])),7);
- // The lower sprites contain rubble under intact roofs. Fill the unused
- // right margin of this composite with grain from clean materials.
+ // Unwrap each roof material into the unused margin. Keep the painted
+ // pixels in place, looking through the stacks via the opposite wing.
  const {image,w,x:ox,y:oy}=sheets.at(-1);
- let seed=694;
- function swatch(index,t,accept){
-  const samples=art.subarray(t*3185,(t+1)*3185).filter(accept);
-  for(let j=0;j<76;j++)for(let i=292;i<w;i++){
-   seed=Math.imul(seed,1664525)+1013904223>>>0;
-   image[(index*76+j)*w+i]=samples[(seed>>>8)%samples.length];
+ const sample=(u,v)=>image[v*w+u];
+ for(let v=0;v<76;v++)for(let u=292;u<w;u++){
+  const du=u-370;
+  function wing(dv,min,max,patch){
+   const front=sample(127+du,132+dv),back=sample(208-du,91-dv);
+   return front>=min&&front<=max?front:back>=min&&back<=max?back:patch;
   }
+  // Where neither wing is visible, repeat a contiguous patch of the same surface.
+  image[v*w+u]=wing(v-30,176,181,sample(78+u%21,118+v%6));
+  image[(76+v)*w+u]=wing(v-39,21,26,sample(145+u%24,80+v%11));
+  image[(152+v)*w+u]=sample(246+u%24,122+v%12);
+  image[(228+v)*w+u]=sample(217+u%18,121+v%12);
  }
- swatch(0,697,c=>c>=177&&c<=181);
- swatch(2,662,c=>c===146||c===147);
- swatch(3,679,c=>c>=23&&c<=27);
- // Preserve the three visible cap outlines without baking in shadows.
- const metal=23,red=178,cyan=224;
- function flattenCap(left,top,right,bottom){
-  for(let v=top;v<bottom;v++)for(let u=left;u<right;u++){
-   const i=v*w+u;
-   image[i]=image[i]>=224&&image[i]<=229?cyan:metal;
-  }
+ // Remove the pipe and its shadow from the gutters, preserving the cyan shading.
+ for(const top of [90,124])for(let v=top;v<top+17;v++)for(let u=156;u<180;u++){
+  const c=sample(u,v);
+  if(!(c>=224&&c<=229||c>=21&&c<=27))image[v*w+u]=sample(217+u%18,121+v%12);
  }
- flattenCap(156,90,180,107);
- flattenCap(156,124,180,141);
- flattenCap(189,109,215,117);
  // At roof height the exposed fin's back corner projects to (202,109).
  const linkX=2,halfWidth=12,roofZ=44,nearEdge=16.8,farEdge=21;
  const lo=-8-reach+farEdge,hi=-8+reach-nearEdge;
@@ -447,13 +443,15 @@ function twinPlant(rows){
   const origin=s*reach-8,inner=s>0?-nearEdge:-farEdge;
   const pt=(x,y,z)=>[s*x,origin+s*y,z];
   const roof=(x,y,z)=>view(127+s*(x-y+origin),176.5+s*(x+y-origin)/2-z);
+  const wing=v=>(x,y)=>view(370+s*(x-y+origin),v+s*(x+y-origin)/2);
+  const red=wing(30.5),metal=wing(115.5);
   const wall=(x,y,z)=>view(370-s*(y-origin),210+s*(y-origin)/2-z);
   const end=(x,y,z)=>view(340+Math.abs(x),277+Math.abs(x)*.5-z);
   for(const side of [-1,1]){
    const at=(x,y,z)=>pt(side*x,y,z);
    quad(at(47,inner,0),at(47,22,0),at(47,22,roofZ),at(47,inner,roofZ),wall,side>0?1:1.14);
    quad(at(0,inner,0),at(47,inner,0),at(47,inner,roofZ),at(0,inner,roofZ),end);
-   quad(at(0,22,0),at(47,22,0),at(47,22,44),at(0,22,44),147);
+   quad(at(0,22,0),at(47,22,0),at(47,22,44),at(0,22,44),(x,y,z)=>view(350+Math.abs(x),210-z));
    quad(at(0,inner,roofZ),at(47,inner,roofZ),at(47,0,roofZ),at(0,0,roofZ),metal);
    quad(at(0,0,44),at(47,0,44),at(47,22,44),at(0,22,44),red);
    for(const [a,b,c] of [[-10,-9,86],[-9,-8,20],[-8,-7,87]])
@@ -468,7 +466,7 @@ function twinPlant(rows){
     const depth=s*(origin-y)+inner,across=Math.abs(x-linkX)-halfWidth;
     return view(202+across-depth,153+(across+depth)/2-z);
    };
-   const cap=side<0&&s>0?cyan:(x,y,z)=>{
+   const cap=(x,y,z)=>{
     x+=side*s*.2;y-=s*.2;
     if(side<0)return fin(x,y,z);
     y+=s*(41-reach);
@@ -547,8 +545,9 @@ function twinPlant(rows){
  }
  for(const sign of [-1,1]){
   const x=linkX+halfWidth*sign;
-  quad([x,lo,0],[x,hi,0],[x,hi,roofZ],[x,lo,roofZ],147);
-  quad([linkX,lo,roofZ],[linkX,hi,roofZ],[x,hi,roofZ],[x,lo,roofZ],metal,.85);
+  const link=(a,b)=>view(370+a-b,115.5+(a+b)/2);
+  quad([x,lo,0],[x,hi,0],[x,hi,roofZ],[x,lo,roofZ],(a,b,z)=>view(370-b,210-z));
+  quad([linkX,lo,roofZ],[linkX,hi,roofZ],[x,hi,roofZ],[x,lo,roofZ],link,.85);
   for(const dx of [6,10]){
    const a=linkX+dx*sign,b=a+sign*1.5;
    quad([a,lo,44.2],[a,hi,44.2],[b,hi,44.2],[b,lo,44.2],22);

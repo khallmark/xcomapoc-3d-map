@@ -4,6 +4,10 @@
 
 Drag to pan, right-drag to orbit, scroll to zoom and double-click to focus. On a touchscreen use **Orbit** and pinch to zoom. **Home** fits the city, **R** resets the angle and **F** compares upscaling with point sampling. Try **Jump to → Senate** or **Transfer tower**, then switch to **Mesh** to see the underlying shapes. A link like `?map=4#transfer` opens a landmark directly.
 
+Choose [Twin stacks](https://khallmark.github.io/xcomapoc-3d-map/#57) to see the reconstructed roof. The red and steel panels use the building's sprite colors. Where the stacks hide the roof, the opposite wing or a matching patch fills in the surface.
+
+Select [Fly](https://khallmark.github.io/xcomapoc-3d-map/#fly) to ride a Hoverbike or Valkyrie. Drag to steer, use W/S to move, A/D to turn and Q/E to change altitude. **F** toggles Follow, **P** pauses the encounter and **Esc** returns to the city. **Hangar** lets you rotate and inspect all four craft.
+
 ## Run the public version locally
 
 With Node.js 24 and Python 3, run these commands from the repository root. Use a new output directory on each build.
@@ -17,7 +21,7 @@ Open the address printed by the server. No install, disc, API keys or external a
 
 ## What's public
 
-The WebGL viewer comes from [OpenApoc](https://github.com/khallmark/OpenApoc). The scenes contain exterior shapes, placements, reduced day and dusk colors sampled per face, a minimap boundary and camera presets. Anything rendered by a browser can be copied, including the visible street layout. These files do not contain the original sprite sheets, game maps in their original format, collision tables, executables or building records. Some hidden faces are inferred from symmetry. The demo has no simulation or interiors.
+The WebGL viewer comes from [OpenApoc](https://github.com/khallmark/OpenApoc). The scenes contain exterior shapes, placements, reduced day and dusk colors sampled per face, a minimap boundary and camera presets. Anything rendered by a browser can be copied, including the visible street layout. These files do not contain the original sprite sheets, game maps in their original format, collision tables, executables or building records. Some hidden faces are inferred from symmetry. The flight demo runs independently of OpenApoc and uses the skyline for clearance. There are no interiors or damage.
 
 ## Rebuild geometry privately
 

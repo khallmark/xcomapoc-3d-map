@@ -8,25 +8,35 @@ vec3 lightSpace(vec3 point){
  vec2 ground=point.xy-point.z*toSun.xy;
  return vec3((ground+vec2(8.,88.))/3376.,(168.-point.z)/192.);
 }`;
-const vs=`#version 300 es
-${sunlight}
-layout(location=0) in vec4 cell;
-layout(location=1) in vec4 rect;
+const projection=`
 uniform vec3 center;
 uniform vec2 scale;
 uniform vec4 angle;
+uniform bool flight;
+vec4 project(vec3 point){
+ if(casting)return vec4(lightSpace(point)*2.-1.,1.);
+ vec3 p=point-center;
+ float depth=dot(p.xy,angle.xy);
+ if(flight){
+  p.z*=sqrt(2./3.);
+  float forward=-depth*angle.w-p.z*angle.z;
+  vec2 screen=vec2(dot(p.xy,vec2(angle.y,-angle.x)),p.z*angle.w-depth*angle.z);
+  // Near plane at half a unit; distant geometry disappears into haze.
+  return vec4(screen*scale,forward-1.,forward);
+ }
+ return vec4(vec2(dot(p.xy,vec2(angle.y,-angle.x)),p.z*angle.w-depth*angle.z)*scale,
+             -(depth*angle.w+p.z*angle.z)/5000.,1.);
+}`;
+const vs=`#version 300 es
+${sunlight}
+${projection}
+layout(location=0) in vec4 cell;
+layout(location=1) in vec4 rect;
 uniform int style;
 uniform bool detail;
 out vec3 world;
 out vec2 uv;
 flat out vec4 tile;
-vec4 project(vec3 point){
- if(casting)return vec4(lightSpace(point)*2.-1.,1.);
- vec3 p=point-center;
- float depth=dot(p.xy,angle.xy);
- return vec4(vec2(dot(p.xy,vec2(angle.y,-angle.x)),p.z*angle.w-depth*angle.z)*scale,
-             -(depth*angle.w+p.z*angle.z)/5000.,1.);
-}
 void main(){
  if(detail){
   world=cell.xyz;uv=rect.xy;tile=vec4(cell.w,-2.,rect.zw);
@@ -56,7 +66,8 @@ precision highp int;
 ${sunlight}
 uniform highp sampler2DShadow sunDepth;
 uniform vec4 angle;
-uniform bool lighting,dusk;
+uniform vec3 center;
+uniform bool lighting,dusk,flight,traffic;
 in vec3 world;
 in vec2 uv;
 flat in vec4 tile;
@@ -132,7 +143,7 @@ float shadowCoverage(float receiver){
  return coverage;
 }
 vec3 lightSurface(vec3 paint,vec3 n,float receiver){
- vec3 eye=normalize(vec3(angle.xy*angle.w,angle.z));
+ vec3 eye=flight?normalize(center-world):normalize(vec3(angle.xy*angle.w,angle.z));
  vec3 sun=normalize(toSun);
  vec3 p=lightSpace(vec3(world.xy,receiver));
  float visible=.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
@@ -173,7 +184,9 @@ void main(){
  // two-sided panels, independently of the model's triangle winding.
  vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
  vec3 rgb;
- if(unpainted){
+ if(traffic){
+  rgb=vec3(tile.x,uv);
+ }else if(unpainted){
   rgb=vec3(.78,.87,.96)*(.7+.32*dot(normal,normalize(vec3(-.7,.45,1.))));
  }else if(style==0){
   vec2 size=vec2(textureSize(atlas,0));
@@ -205,15 +218,58 @@ void main(){
    if(old.a>.5)rgb=old.rgb;
   }
  }
+ if(flight){
+  vec3 mist=dusk?vec3(.99,.66,.49):vec3(.77,.89,.96);
+  rgb=mix(rgb,mist,smoothstep(60.,880.,length(world-center)));
+ }
  color=vec4(rgb,1.);
 }`;
-const program=gl.createProgram();
-for(const [kind,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
- const shader=gl.createShader(kind);gl.shaderSource(shader,src);gl.compileShader(shader);
- if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
- gl.attachShader(program,shader);
+// Keep the reconstruction filter and reflection calculations out of the
+// moving shader. Even a uniform branch can still run both paths on tiles.
+const movingFS=`#version 300 es
+precision highp float;
+${sunlight}
+uniform highp sampler2DShadow sunDepth;
+uniform sampler2D atlas;
+uniform vec3 center;
+uniform float visibility;
+uniform bool lighting,dusk,traffic;
+in vec3 world;
+in vec2 uv;
+flat in vec4 tile;
+out vec4 color;
+void main(){
+ vec3 paint;
+ if(traffic)paint=vec3(tile.x,uv);
+ else{
+  vec2 size=vec2(textureSize(atlas,0));
+  vec2 coord=tile.y<0.?uv:vec2(mod(tile.y,32.)*80.,floor(tile.y/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));
+  paint=tile.y<0.&&tile.z==1.?texelFetch(atlas,ivec2(coord),0).rgb:texture(atlas,coord/size).rgb;
+  if(tile.y>=169.&&tile.y<=174.)paint=mix(dusk?vec3(.16,.16,.22):vec3(.24,.30,.29),paint,.09);
+  if(lighting){
+   vec3 n=normalize(cross(dFdy(world),dFdx(world)));
+   vec3 receiver=world+vec3(0.,0.,tile.w==2.?2.:0.);
+   float sun=max(0.,dot(n,normalize(toSun)))*texture(sunDepth,lightSpace(receiver));
+   vec3 light=vec3(.72,.77,.83)+.06*n.z+(dusk?vec3(.39,.22,.09):vec3(.34,.26,.17))*sun;
+   paint*=mix(light,vec3(1.),smoothstep(.8,.97,min(paint.r,paint.g)));
+  }else if(tile.y<0.)paint*=tile.x;
+ }
+ vec3 mist=dusk?vec3(.99,.66,.49):vec3(.77,.89,.96);
+ color=vec4(mix(paint,mist,smoothstep(visibility*.44,visibility,length(world.xy-center.xy))),1.);
+}`;
+function link(vertex,fragment){
+ const result=gl.createProgram();
+ for(const [kind,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
+  const shader=gl.createShader(kind);gl.shaderSource(shader,src);gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(result,shader);gl.deleteShader(shader);
+ }
+ gl.linkProgram(result);if(!gl.getProgramParameter(result,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(result));
+ return result;
 }
-gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+const program=link(vs,fs),movingProgram=link(vs,movingFS);
+gl.useProgram(movingProgram);
+gl.uniform1i(gl.getUniformLocation(movingProgram,'sunDepth'),2);
 gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
 gl.enable(gl.CULL_FACE);
 function uploadMesh(){
@@ -238,7 +294,8 @@ for(let i=0;i<2;i++){
  gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);
 }
 gl.bindVertexArray(null);
-const uniform=name=>gl.getUniformLocation(program,name);
+let activeProgram=program;
+const uniform=name=>gl.getUniformLocation(activeProgram,name);
 function upload(unit,name,w,h,bytes){
  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
  gl.texImage2D(gl.TEXTURE_2D,0,unit?gl.R8:gl.RGBA8,w,h,0,unit?gl.RED:gl.RGBA,gl.UNSIGNED_BYTE,bytes);

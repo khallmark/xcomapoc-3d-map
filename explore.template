@@ -16,13 +16,41 @@
       @media(max-width:1040px){#hint{display:none}}@media(max-width:700px){header,footer{left:10px;right:10px}header{top:max(10px,env(safe-area-inset-top));flex-wrap:wrap;gap:5px}footer{bottom:max(10px,env(safe-area-inset-bottom))}aside{width:106px}#coords{font-size:10px;padding:5px 0 0}#mode{flex-direction:column}#mode button{width:100%}#mode svg{margin:0}h1{font-size:15px;gap:6px}h1 svg{width:22px}select{width:122px}button{font-size:12px;min-height:38px;padding:0 11px}#nav{gap:5px}#styles{margin-left:auto}#title{width:100%;justify-content:space-between}#title select{margin-left:auto}}@media(max-height:480px){aside{width:106px}#coords{font-size:10px}#tools{flex-direction:row}#tools i{width:1px;height:21px;border-left:1px solid var(--line)}#mode{flex-direction:row}#nav{flex-direction:column}#hint{display:none}}
       #dusk,#lighting{padding:0 12px;min-height:44px}
       #lighting:disabled{background:#0a1828;color:#8aa0b2;cursor:default}
-      @media(max-width:1180px){#hint{display:none}}
+      @media(max-width:1320px){#hint{display:none}}
       header{flex-wrap:wrap}header section{margin-left:auto}
       @media(max-width:600px){header section{width:100%;gap:5px;flex-wrap:wrap}#styles{order:-1;width:100%;justify-content:space-between}#styles button{padding:0 3px;flex:1}#lighting{margin-left:auto}#lighting,#dusk{padding:0 10px;min-height:34px}}
       @media(max-width:395px){#styles button{font-size:11px}h1 svg{display:none}}
       #district{width:136px;color:var(--ice)}
       @media(max-width:760px){#title h1{display:none}#title{flex:1}#title select{flex:1;min-width:0}#title button{white-space:nowrap}header{flex-wrap:wrap}}
       @media(max-width:420px){#title select{font-size:12px;padding:0 3px}#title button{padding:0 6px}}
+      #fly{background:#ffc46e;color:#0b1a2d;display:flex;gap:6px;align-items:center}#fly:hover{background:#ffdc9b}
+      #fly svg{margin:0}.airborne :is(header,footer,#hint){display:none}
+      #cockpit{position:fixed;inset:0;touch-action:none;cursor:grab;background:linear-gradient(#08142350,transparent 18%,transparent 75%,#06132666)}
+      #cockpit:active{cursor:grabbing}#cockpit svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+      #cockpit:not(.carrier) #canopy,.carrier #handles{display:none}
+      #crew{position:absolute;top:max(14px,env(safe-area-inset-top));left:16px;right:16px;justify-content:space-between;pointer-events:none}
+      #report,#gauges,#manual{text-align:center;position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none}
+      #report{top:max(18px,env(safe-area-inset-top));background:#091929db;clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);padding:8px 24px;font-size:13px}
+      #report b{color:#ffcd85;margin-right:12px}#gauges{bottom:calc(var(--edge) + 22px);font:600 14px ui-monospace,monospace;color:#aef9fa;padding:8px 16px;background:#031522;border:1px solid #527385;border-radius:4px;box-shadow:0 0 0 5px #091520}
+      #manual{bottom:var(--edge);font-size:12px;color:#cedee8;background:#0c1b2b;padding:0 6px}
+      #stick{display:none}#stick button{touch-action:none;width:48px;height:44px;padding:0;background:#0b2138e3;border:1px solid #749cad}
+      @media(max-width:920px),(pointer:coarse){#manual{display:none}#gauges{bottom:var(--edge);font-size:12px}#crew{left:8px;right:8px;top:max(8px,env(safe-area-inset-top))}#crew button{padding:0 8px;font-size:12px}#report{top:calc(max(8px,env(safe-area-inset-top)) + 50px);font-size:12px}#stick{display:flex;position:absolute;bottom:calc(var(--edge) + 48px);left:10px;right:10px;justify-content:space-between;pointer-events:none}#stick div{display:grid;gap:3px;pointer-events:auto}}
+      @media(max-width:430px){#crew{gap:2px}#crew button{padding:0 5px}#crew .bar{padding:2px}#fly svg{display:none}}
+      #report{padding:2px 16px 2px 22px}#inspect{pointer-events:auto;color:var(--ice);margin-left:10px}
+      #hangar{position:fixed;inset:0;cursor:grab;touch-action:none}#hangar:active{cursor:grabbing}
+      #hangar nav,#fittings{position:absolute;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:10px;pointer-events:none}
+      #hangar nav{top:max(12px,env(safe-area-inset-top))}#backFlight{color:#ffcd85;pointer-events:auto}
+      #fittings{bottom:var(--edge);flex-direction:column;text-align:center;padding:0 10px;color:#d3eff7}
+      #fittings small{color:#a4c5d7}#equipment{font-weight:550;text-wrap:balance}
+      @media(max-width:600px){#hangar button{font-size:12px;padding:0 6px}#hangar nav{gap:3px}#hangar .bar{padding:2px}#equipment{font-size:12px}}
+      @media(max-width:360px){#hangar button{padding:0 4px;font-size:11px}#report{padding:2px 12px}#inspect{padding:0 5px}}
+      @media(max-height:490px){#fittings small{display:none}#fittings{gap:5px;bottom:6px}#hangar nav{top:6px}}
+      #orders{position:absolute;left:16px;top:calc(max(14px,env(safe-area-inset-top)) + 52px);gap:5px}
+      #orders label{font-size:11px;color:var(--ice);padding:2px 4px}
+      #orders select{display:block;width:114px;min-height:30px;margin-top:3px;font-size:12px}
+      @media(max-width:920px),(pointer:coarse){#orders{left:50%;transform:translateX(-50%);top:calc(max(8px,env(safe-area-inset-top)) + 99px)}}
+      @media(max-height:490px){#report{top:55px}#orders{top:55px;left:8px;transform:none}#orders label{font-size:0}#orders select{margin:0;width:103px}#report b{display:none}}
+      @media(max-height:490px) and (max-width:600px){#report{right:8px;left:auto;transform:none}#phase{display:none}#inspect{margin:0}}
     </style>
   </head>
   <body>
@@ -124,6 +152,7 @@
               <circle cx="12" cy="12" r="2" /></svg
             >Orbit
           </button>
+          <button id="fly" title="Ride a Hoverbike or Valkyrie in first person"><svg viewBox="0 0 24 24"><path d="M2 16 12 3l10 13-10-4zM8 18l4-2 4 2"/></svg>Fly</button>
         </div>
         <div class="bar" id="tools">
           <button class="icon" id="reset" aria-label="Reset angle" title="Reset angle (R)">
@@ -149,6 +178,68 @@
       <b>Drag</b> to pan<span>/</span><b>Right-drag</b> to orbit &amp; tilt<span>/</span><b>Scroll</b> to
       zoom<span>/</span><b>Double-click</b> to focus<span>/</span><b>F</b> to compare
     </div>
+    <div id="cockpit" hidden aria-label="First-person flight. Drag to steer, W and S to move, A and D to turn, Q and E to descend and climb. Escape exits.">
+      <svg viewBox="0 0 1200 700" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#65889f"/><stop offset=".2" stop-color="#344a60"/><stop offset="1" stop-color="#0c192b"/></linearGradient>
+          <linearGradient id="scarlet" x1="0" y1="0" x2=".18" y2="1">
+            <stop stop-color="#670810"/><stop offset=".19" stop-color="#ea2424"/><stop offset=".28" stop-color="#ff6554"/><stop offset=".42" stop-color="#c90009"/><stop offset=".84" stop-color="#710410"/><stop offset="1" stop-color="#280815"/>
+          </linearGradient>
+          <g id="strut" stroke="#0a1423" stroke-width="7" fill="url(#steel)">
+            <path d="M-25 500 150 -10H93L-25 310ZM-5 393 340 700H180L-5 484Z"/>
+            <path d="M0 420 285 676M20 348 123 4" fill="none" stroke="#bbd5e1" stroke-width="3"/>
+            <path d="M-5 492 215 665 372 700H-5Z" fill="url(#scarlet)"/>
+            <path d="M-5 494 214 669 371 704" stroke="#c0c9d1" fill="none"/>
+          </g>
+          <g id="grip" fill="url(#scarlet)" stroke="#180d16" stroke-width="5">
+            <path d="M35 720Q64 611 225 589Q300 570 371 653L422 718Z"/>
+            <path d="M130 665Q120 591 240 584Q305 583 305 628Z" fill="#101119"/>
+            <path d="M146 644L287 615M150 632L282 605M161 618L268 597M183 605L247 592" stroke="#36353c"/>
+            <path d="M50 719Q66 646 273 620Q333 609 391 710Z"/>
+            <path d="M248 622Q303 627 307 703" stroke="#770917" stroke-width="2" fill="none"/>
+          </g>
+        </defs>
+        <g id="canopy"><use href="#strut"/><use href="#strut" transform="translate(1200 0) scale(-1 1)"/></g>
+        <g id="handles"><use href="#grip"/><use href="#grip" transform="translate(1200 0) scale(-1 1)"/></g>
+        <path d="M212 704 408 613 483 597H717L792 613 988 704Z" fill="url(#steel)" stroke="#0a1423" stroke-width="7"/>
+        <path d="M267 704 420 634 489 616H711L780 634 933 704Z" fill="#0c1b2b"/>
+        <path d="M376 668 441 637M824 668 759 637" stroke="#6ce2f8" stroke-width="6"/>
+      </svg>
+      <section id="crew">
+        <div class="bar"><button id="bike" aria-pressed="true">Hoverbike</button><button id="valk" aria-pressed="false">Valkyrie</button></div>
+        <div class="bar"><button id="follow" aria-pressed="true" title="Follow the simulated battle (F)">Follow</button><button id="hold">Pause</button><button id="land" title="Return to city view (Esc)">Exit</button></div>
+      </section>
+      <div id="report"><b>Simulated battle</b><span id="phase"></span><button id="inspect">Hangar</button></div>
+      <div class="bar" id="orders">
+        <label>Flight level<select id="altitude" aria-label="Preferred flight level">
+          <option value="3">3 · Low</option><option value="6" selected>6 · Standard</option>
+          <option value="9">9 · High</option><option value="12">12 · Highest</option>
+        </select></label>
+        <label>Attack mode<select id="stance" aria-label="Attack mode">
+          <option>Aggressive</option><option selected>Standard</option><option>Defensive</option><option>Evasive</option>
+        </select></label>
+      </div>
+      <div id="stick"><div><button data-key="w">Go</button><button data-key="s">Back</button></div><div><button data-key="e">Up</button><button data-key="q">Down</button></div></div>
+      <div id="gauges"></div>
+      <div id="manual">Drag to steer · W/S move · A/D turn · Q/E altitude · F follow · Esc exit</div>
+    </div>
+    <div id="hangar" hidden>
+      <nav aria-label="Inspect craft">
+        <div class="bar" id="fleet">
+          <button data-model="bike">Hoverbike</button><button data-model="valk">Valkyrie</button>
+          <button data-model="hawk">Hawk</button><button data-model="scout">Scout</button>
+        </div>
+        <button class="bar" id="backFlight">Back to flight</button>
+      </nav>
+      <div id="fittings">
+        <div id="equipment" aria-live="polite"></div>
+        <div class="bar">
+          <button id="portrait">3D view</button><button id="plan">Top</button><button id="belly">Underside</button>
+          <i></i><button id="smaller" aria-label="Zoom out">−</button><button id="larger" aria-label="Zoom in">+</button>
+        </div>
+        <small>Drag or use arrow keys to rotate · Scroll to zoom · Esc to return</small>
+      </div>
+    </div>
     <div id="loading" role="status">Building Mega-Primus…</div>
     <script>
       const $=id=>document.getElementById(id), city=$('city'), map=$('map');
@@ -161,6 +252,9 @@
        /*lighting*/
        /*landmarks*/
        /*renderer*/
+       /*craft*/
+       /*physics*/
+       /*flight*/
        /*camera*/
       }
       const district=$('district'),url=new URL(location.href),choice=url.searchParams.get('map');

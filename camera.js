@@ -7,6 +7,8 @@ for(let y=0;y<400;y++)for(let x=0;x<400;x++){
 }
 let X,Y,Z,angle,tilt,s,style=0,turn=false,queued=false,settle,fit=false;
 const rad=Math.PI/180;
+const downtown=[[60,57],[28,34],[34,23],[60,57],[65,37]][number-1];
+let flying=false;
 // At 45° yaw and 30° pitch a 32-unit step projects to (32,16), while
 // a 16-slice floor must rise by 16 pixels, not 16 * sqrt(3/2).
 const vertical=pitch=>Math.sqrt(2/3)*Math.cos(pitch);
@@ -22,12 +24,32 @@ function draw(moving=false){
  queued=false;
  if(fit)s=fitScale();
  const w=innerWidth,h=innerHeight,k=Math.min(moving?1:devicePixelRatio,Math.sqrt((moving?860000:3600000)/(w*h)));
- const width=Math.round(w*k),height=Math.round(h*k);
+ const fast=flying&&moving,density=fast?k*quality:k;
+ const width=Math.round(w*density),height=Math.round(h*density);
  if(city.width!==width||city.height!==height){city.width=width;city.height=height}
  gl.viewport(0,0,width,height); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=vertical(tilt);
+ const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=flying?Math.cos(tilt):vertical(tilt);
+ const focal=Math.min(.82*w,Math.max(Math.min(.58*w,1.04*h),.86*h));
+ const visibility=fast?Math.max(650*quality,Math.min(440,2*Z)):880;
+ if(fast){
+  activeProgram=movingProgram;gl.useProgram(activeProgram);
+  gl.uniform1f(uniform('visibility'),visibility);
+  gl.uniform1i(uniform('lighting'),quality>.6&&lighting.getAttribute('aria-pressed')==='true');
+  gl.uniform1i(uniform('dusk'),$('dusk').getAttribute('aria-pressed')==='true');
+ }
+ gl.uniform1i(uniform('flight'),flying);
  gl.uniform3f(uniform('center'),X,Y,Z);gl.uniform4f(uniform('angle'),a,b,t,c);
- gl.uniform2f(uniform('scale'),s*2/w,s*2/h);gl.uniform1i(uniform('style'),style);
+ const zoom=flying?focal:s;
+ gl.uniform2f(uniform('scale'),zoom*2/w,zoom*2/h);gl.uniform1i(uniform('style'),style);
+ function visible(dx,dy,r,low=0,high=160){
+  const side=Math.abs(dx*b-dy*a),depth=dx*a+dy*b;
+  if(!flying)return side<=w/(2*s)+r&&Math.abs(depth*t-(80-Z)*c)<=h/(2*s)+r*t+80*c;
+  // Bound the whole vertical column, including bridges and rooftop details.
+  if(dx*dx+dy*dy>(visibility+r)**2)return false;
+  const mid=((low+high)*.5-Z)*Math.sqrt(2/3),half=(high-low)*.5*Math.sqrt(2/3);
+  const far=(r-depth)*c-mid*t+half*Math.abs(t);
+  return far>0&&side<=r+far*w/(2*focal)&&Math.abs(mid*c-depth*t)<=r*Math.abs(t)+half*c+far*h/(2*focal);
+ }
  if(style&&!comparisonShade)comparisonShade=upload(3,'shadows',3200,3200,referenceShadows());
  gl.uniform1i(uniform('shadows'),style?3:1);
  let first=-1,end=0;
@@ -37,7 +59,7 @@ function draw(moving=false){
  }
  for(const chunk of chunks){
   const dx=chunk.x-X,dy=chunk.y-Y;
-  if(Math.abs(dx*b-dy*a)>w/(2*s)+114||Math.abs((dx*a+dy*b)*t-(80-Z)*c)>h/(2*s)+114*t+80*c){flush();continue}
+  if(!visible(dx,dy,114)){flush();continue}
   if(first<0)first=chunk.start;end=chunk.start+chunk.n;
  }
  flush();
@@ -46,11 +68,15 @@ function draw(moving=false){
   function finish(){if(first>=0)gl.drawArrays(gl.TRIANGLES,first,end-first);first=-1}
   for(const item of instances){
    const dx=item.x-X,dy=item.y-Y;
-   if(Math.abs(dx*b-dy*a)>w/(2*s)+item.radius||Math.abs((dx*a+dy*b)*t-(80-Z)*c)>h/(2*s)+item.radius*t+80*c){finish();continue}
+   if(!visible(dx,dy,item.radius,item.low,item.high)){finish();continue}
    if(first<0)first=item.first;end=item.first+item.n;
   }
-  finish();gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
+  finish();
+  if(flying)drawPatrol(focal);
+  gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
  }
+ if(fast){activeProgram=program;gl.useProgram(program)}
+ if(flying)return;
  ctx.putImageData(mini,0,0);ctx.beginPath();
  for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
   const [x,y]=plane(w*i/2,h*j/2,16);ctx.lineTo(x/8,y/8);
@@ -62,6 +88,7 @@ function draw(moving=false){
  $('reset').firstElementChild.style.transform=`rotate(${45-angle/rad}deg)`;
 }
 function update(){
+ if(flying)return;
  X=clamp(X,0,3200);Y=clamp(Y,0,3200);tilt=clamp(tilt,9*rad,Math.PI/2);
  // A late motion frame must not replace a full-resolution comparison or settled view.
  if(!queued){queued=true;requestAnimationFrame(()=>{if(queued)draw(true)})}
@@ -72,7 +99,7 @@ function jump(place){
  if(fit){X=Y=1600;Z=26;tilt=27*rad;s=fitScale()}
  else if(place==='center'){
   // The Novice skyline falls on open ground on Easy and Medium.
-  const [x,y]=[[60,57],[28,34],[34,23],[60,57],[65,37]][number-1];
+  const [x,y]=downtown;
   X=x*32;Y=y*32;Z=54;s=Math.min(Math.max(innerWidth/1050,innerHeight/1080),innerHeight/620);angle=33*rad;
  }else{
   const [x,y,z,w,h,yaw,pitch]=views[place];
@@ -166,6 +193,7 @@ $('reset').onclick=()=>{angle=45*rad;tilt=30*rad;update()};
 $('left').onclick=()=>orbit(-30,0);$('right').onclick=()=>orbit(30,0);
 $('plus').onclick=()=>zoom(1.45);$('minus').onclick=()=>zoom(1/1.45);
 window.onkeydown=e=>{
+ if(flying)return flightKey(e);
  if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return;
  if(e.key.toLowerCase()==='f'&&!e.repeat)modes[modes[0].getAttribute('aria-pressed')==='true'?1:0].click();
  const act={arrowup:()=>pan(0,45),arrowdown:()=>pan(0,-45),arrowleft:()=>pan(45,0),arrowright:()=>pan(-45,0),
@@ -177,3 +205,4 @@ window.onresize=update;city.addEventListener('webglcontextrestored',()=>location
 for(const option of [...$('go').options])if(option.value&&option.value!=='center'&&!views[option.value])option.remove();
 const initial=location.hash.slice(1);
 jump(initial&&[...$('go').options].some(o=>o.value===initial)?initial:'center');$('loading').hidden=true;
+if(initial==='fly')$('fly').click();

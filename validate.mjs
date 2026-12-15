@@ -1,4 +1,37 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {loadModel} from './model.mjs';
+
+// Isolate flight rules from roof detours and random sidesteps.
+const encounter=Function(readFileSync(new URL('physics.js',import.meta.url),'utf8')+'\nreturn encounter;')();
+const flat=new Uint8Array(3200*3200);
+const patrol=()=>encounter(flat,[50,50],()=>.9);
+for(const [model,speed] of [['bike',56],['valk',52]]){
+ const sim=patrol(),v=sim[model],start=v.y;
+ assert.equal(v.z,88);
+ sim.advance(1,{v,angle:Math.PI/2,turn:0,forward:-1,up:0},true);
+ assert(Math.abs(v.y-start-speed)<1e-7);
+ assert.equal(sim.ticks,0);
+ sim.advance(3,{v,angle:v.angle,turn:0,forward:0,up:1},true);
+ assert(v.z>191&&v.z<192);
+}
+for(const [mode,limit] of [87.5,350/3,175,350/1.5].entries()){
+ for(const offset of [-1,1]){
+  const sim=patrol(),v=sim.bike;
+  v.mode=mode;sim.scout.y=v.y-limit-offset;
+  sim.advance(1/144);
+  assert.equal(v.action,offset<0?'Sidestep':'Pursuit');
+  assert.equal(sim.pulses.some(p=>p.source===v),mode!==3);
+ }
+}
+const slow=patrol(),fast=patrol();
+slow.bike.altitude=fast.bike.altitude=12;
+for(let i=0;i<240;i++)slow.advance(1/20);
+for(let i=0;i<720;i++)fast.advance(1/60);
+assert.equal(slow.ticks,1728);
+assert.equal(slow.bike.z,184);
+assert.deepEqual(slow.actors,fast.actors);
+
 const load=loadModel(process.argv[2]??'build/city-explorer/index.html');
 for(let number=2;number<=5;number++){
  const {layout,lots,views,modules,detailData,detailHeight,paint,atlasWidth,atlasHeight}=await load(number);
@@ -81,7 +114,7 @@ for(const t of [14,15]){
  if(Math.abs(detailHeight(x+(t===14?11:-14),y+(t===14?-14:11))-z-15.6)>.01||
     detailHeight(x,y)!==z+2)throw Error('missing lamp or road '+t);
 }
-function roadColor(item,x,y){
+function surfaceColor(item,x,y){
  const v=detailData;
  for(let i=8*item.first;i<8*(item.first+item.n);i+=24){
   const bx=v[i+8]-v[i],by=v[i+9]-v[i+1],cx=v[i+16]-v[i],cy=v[i+17]-v[i+1];
@@ -93,7 +126,7 @@ function roadColor(item,x,y){
   const p=4*(interp(4)+atlasWidth*interp(5));
   return colors.findIndex((s,j)=>!(j%3)&&s===texture[p]&&colors[j+1]===texture[p+1]&&colors[j+2]===texture[p+2])/3;
  }
- throw Error('road hole '+[x,y,item.x,item.y]);
+ throw Error('surface hole '+[x,y,item.x,item.y]);
 }
 // Expected exits in CITYMAP.DAT order, independent of the painted rotation.
 const streetPorts=['EW','NS','EW','NS','EW','NS','EW','NS','NW','ES','NE','SW','NEW','NSW','ESW','NES','NESW'];
@@ -106,7 +139,7 @@ for(const [p,item] of modules){
                   t>=43?['NEW','NSW','ESW','NES','NESW','EW','NS','EW','NS'][t-43]:streetPorts[t-14];
  for(let k=0;k<4;k++){
   const connected=directions.includes('NESW'[k]);
-  const at=(w,s=14)=>roadColor(item,...turnXY(w,-s,k));
+  const at=(w,s=14)=>surfaceColor(item,...turnXY(w,-s,k));
   for(const w of [-.5,.5])if((at(w)===stripe)!==connected)throw Error('stripe '+[t,k,w,connected,at(w)]);
   if(!connected)continue;
   for(const sign of [-1,1]){
@@ -131,6 +164,14 @@ for(const [x,y] of [[2161,1675],[1361,971]]){
 }
 const plant=modules.get(layout.indexOf(694));
 if(!plant||[...modules.values()].filter(i=>i===plant).length!==60)throw Error('incomplete plant');
+// Invert the classic projection for two exposed patches of CITY 672. A flat
+// fill or shuffled palette keeps the silhouette but loses these exact pixels.
+for(const [left,top,width] of [[20,22,8],[36,12,5]]){
+ for(let v=top;v<top+4;v++)for(let u=left;u<left+width;u++){
+  const dx=(u+64.5-160)/2,dy=v+96.5-116;
+  assert.equal(surfaceColor(plant,dy+dx,dy-dx),art[672*3185+65*v+u],`roof at ${u},${v}`);
+ }
+}
 for(const sign of [-1,1]){
  const y=458.1+sign*41;
  const picks=[[2610,y,63],[2620.5,y,86],[2599.5,y,86],[2608,456+sign*73,72],[2610,458.1,68]];

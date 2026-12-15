@@ -20,7 +20,7 @@ for(let i=1;i<=5;i++){
 let page=source('explore.template').replace('/*private*/',()=>source('decode.js')+source('public.js'))
  .replace('/*landmarks*/','').replace(/<button class="source"[^>]*>[^<]*<\/button\s*>/g,'')
  .replace('original sampling','point sampling');
-for(const name of ['geometry','lighting','renderer','camera'])page=page.replace(`/*${name}*/`,()=>source(`${name}.js`));
+for(const name of ['geometry','lighting','renderer','craft','physics','flight','camera'])page=page.replace(`/*${name}*/`,()=>source(`${name}.js`));
 if(/atob\(|CITY_CATALOG|CITY_MAPS|class="source"|\/\*private\*\//.test(page))throw Error('Unexpected source in public build');
 files.set('index.html',page);
 files.set('.nojekyll','');
