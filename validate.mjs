@@ -1,0 +1,204 @@
+import {loadModel} from './model.mjs';
+const load=loadModel(process.argv[2]??'build/city-explorer/index.html');
+for(let number=2;number<=5;number++){
+ const {layout,lots,views,modules,detailData,detailHeight,paint,atlasWidth,atlasHeight}=await load(number);
+ const [n,x,y]=[[78,1040,1648],[84,176,1616],[96,2064,1232],[109,2224,1104]][number-2];
+ if(lots.length!==n||views[1][0]!==x||views[1][1]!==y||!modules.has(layout.indexOf(781))||
+    !detailHeight(x,y)||!views[44]||!views.transfer||!views.terminal||!views.tubes)throw Error('Wrong landmarks on map '+number);
+ if(!detailData.every(Number.isFinite)||paint().length!==4*atlasWidth*atlasHeight)throw Error('Invalid surfaces on map '+number);
+ console.log({number,lots:n,triangles:detailData.length/24});
+}
+const scene=await load(1);
+const {lots,grainSheet,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,
+ patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
+ tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs}=scene;
+const texture=paint(),pix=new Uint32Array(texture.buffer);
+const orientations=[0,0,0,0];
+for(const {shape,x,y,z,k} of vents){
+ orientations[k]++;
+ if(shape!==vent||z!==32)throw Error('disconnected vent');
+ const dx=[1,0,-1,0][k],dy=[0,1,0,-1][k];
+ const hood=detailHeight(x+dx*6,y+dy*6),mouth=detailHeight(x-dx*12,y-dy*12);
+ if(hood<77||mouth>49||mouth<45)throw Error('bad orientation '+[x,y,k,hood,mouth]);
+}
+console.log({orientations,homes:raised.length,triangles:detailData.length/24});
+if(orientations.join()!=='12,15,13,18'||raised.length!==8||!detailData.every(Number.isFinite))throw Error('bad placements');
+if(detailHeight(1456,1936)<155)throw Error('tower missing');
+for(const {x,y} of raised)if(detailHeight(x,y)!==136)throw Error('cap missing');
+// Sample between voxel centers and across both joins. The gallery corner
+// must follow the same arc as the straight section beside it.
+for(const s of [-16,-12.5,-3.25,0,6.5,15.75,16]){
+ if(detailHeight(1680+s,1872)!==26-s/2||detailHeight(1584,1904+s)!==26-s/2)throw Error('bridge discontinuity');
+ if(detailHeight(1936,304+s)!==10+s/2)throw Error('uphill tunnel discontinuity');
+ for(const [x,y] of [[1296,2544],[656,528]])for(const side of [-1,1]){
+  const deck=detailHeight(x+s,y+10.9*side);
+  if(Math.abs(deck-(26-s/2))>.001)throw Error('embanked ramp discontinuity');
+  if(Math.abs(s)<16&&Math.abs(detailHeight(x+s,y+11.1*side)-(deck-2))>.001)throw Error('missing grass shoulder');
+ }
+}
+// Cast oblique rays at two heights on each side. An upright wall intersects
+// at the same lateral offset even where the road descends or turns.
+for(const drop of [.25,3.75]){
+ for(const sign of [-1,1]){
+  const z=26-drop,slope=sign/2,offset=sign*11-slope*z;
+  if(Math.abs(detailHeight(1680,1872+offset,0,slope)-z)>.001||
+     Math.abs(detailHeight(1584+offset,1904,slope,0)-z)>.001)throw Error('tilted ramp side');
+ }
+ const z=34-drop,d=(27-z)/Math.SQRT2;
+ if(Math.abs(detailHeight(1600-d,1888-d,-Math.SQRT1_2,-Math.SQRT1_2)-z)>.001)throw Error('tilted bend');
+}
+for(const r of [0,4,13.5,22,28,30]){
+ const straight=detailHeight(1900,1984+r),corner=detailHeight(1920+r*.6,1984+r*.8);
+ if(Math.abs(straight-corner)>.1||Math.abs(straight-(50+14*Math.sqrt(1-(r/32)**2)))>.1)throw Error('broken gallery arc');
+}
+for(const [x,y] of [[2161,1675],[1361,971]]){
+ const top=detailHeight(x,y),side=detailHeight(x+26,y);
+ if(top<90||top>105||side>=top||side<80||Math.abs(side-detailHeight(x,y-26))>.01)throw Error('broken dome');
+}
+const plant=modules.get(layout.indexOf(694));
+if(!plant||[...modules.values()].filter(i=>i===plant).length!==60)throw Error('incomplete plant');
+for(const sign of [-1,1]){
+ const y=456+sign*41;
+ const picks=[[2608,y,63],[2618.5,y,86],[2608,y+sign*32,72],[2608,456,68]];
+ for(const i of [0,1,2]){
+  const x=2608-sign*(18+4*i),row=456+sign*(8+4*i);
+  picks.push([x,456+sign*18.01,60],[x,456+sign*17.99,61.75],
+             [2608-sign*15.99,row,58],[2608-sign*16.01,row,61.75]);
+ }
+ for(const [px,py,expected] of picks)if(Math.abs(detailHeight(px,py)-expected)>.01)throw Error('plant pick '+[px,py,detailHeight(px,py),expected]);
+}
+for(const [i,a] of sheets.entries())for(const b of sheets.slice(i+1)){
+ if(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.image.length/b.w&&b.y<a.y+a.image.length/a.w)throw Error('overlapping atlas sheets');
+}
+for(let p=0;p<layout.length;p++){
+ if(layout[p]>=94&&layout[p]<=109&&(!vegetation.has(p)||!modules.has(p)))throw Error('missing garden or grove '+p);
+}
+// Compare physical faces, ignoring baked lighting and the choice of quad diagonal.
+function faces(shape,turn){
+ const v=shape.vertices,keys=[];
+ for(let i=0;i<v.length;i+=48){
+  const corners=[0,8,16,40].map(offset=>{
+   const j=i+offset;
+   return [...turnXY(v[j],v[j+1],turn),v[j+2]].map(a=>Math.round(a*10000)).join(',');
+  });
+  keys.push(corners.sort().join('/'));
+ }
+ return keys.sort().join('|');
+}
+const parcels=ps=>new Set([...ps].map(p=>footprints[p%10000]).filter(Boolean));
+const matched=new Set(),individual=new Set(),located=new Set();
+const buildingShapes=new Set(patterns.values());
+for(const [key,{q,turn}] of partners){
+ const p=key>>1;
+ if(footprints[q%10000]!==footprints[p%10000]||Math.floor(p/10000)!==Math.floor(q/10000)||debris(layout[q]))throw Error('wrong facade');
+ if(replaced.has(p))continue;
+ matched.add(p);if(p!==q)individual.add(p);
+}
+for(const p of architecture){
+ const {shape}=modules.get(p);
+ if(!replaced.has(p)||!buildingShapes.has(shape)||layout[p]<134)throw Error('unexpected replacement '+p);
+ located.add(modules.get(p));
+}
+// Count building cells only, including the separately installed domes,
+// raised homes and cross tower. A nearby road or tube cannot qualify a lot.
+const lotsChecked=parcels(seen),modeled=[...seen].filter(p=>modules.has(p)),geometric=parcels(modeled);
+console.log({checked:lotsChecked.size,matchedLots:parcels(matched).size,geometricLots:geometric.size,modeled:modeled.length,projected:seen.size-modeled.length,placements:located.size,tiles:architecture.size,differentTile:individual.size,patterns:patterns.size,atlas:sheetY+rowHeight});
+if(geometric.size!==lots.length||modeled.length<4395)throw Error('missing Novice buildings');
+const fallback=new Map();
+for(const p of seen){
+ const t=layout[p];
+ if(!modules.has(p)){
+  const lot=footprints[p%10000]-1;
+  fallback.set(lot,(fallback.get(lot)??0)+1);
+ }
+ if((t>=134&&t<=140||t>=197&&t<=208||t>=896&&t<=908||t===161)&&!modules.has(p))throw Error('unmodeled storey '+p);
+}
+console.log('Projected cells by lot:',[...fallback].sort((a,b)=>b[1]-a[1]));
+if(fallback.has(1)||fallback.has(44))throw Error('incomplete Senate or spaceport');
+// Probe the copper cap and bed, bent pipe and roof, spaceport fins and
+// wall join, terminal lettering, concourse and both wings of the Senate.
+for(const [x,y,h] of [
+ [1872,248,31],[1884,248,24],[2204,267,131],[2224,272,114],
+ [1424,1654,78],[1410,1654,62],[1438,1654,62],[1424,1439.9,62],[1424,1440.1,62],
+ [1632,1376,151],[1594,1376,151],[1670,1376,151],[1523,1360,158],
+ [1840,1200,45.5],[464,528,142],[518,528,104],[566,436,53],[566,620,53]
+]){
+ if(Math.abs(detailHeight(x,y)-h)>.01)throw Error('bad building pick '+[x,y,detailHeight(x,y)]);
+}
+if(grainSheet.includes(0))throw Error('empty roof swatch');
+for(const [t,num,rotation] of [[889,10,1],[417,1,1],[900,22,1],[899,36,1],[206,83,0],[257,13,2],[234,7,0],[301,5,2],[782,2,2],[652,3,0],[268,2,2],[280,2,2]]){
+ const pieces=[...architecture].filter(p=>layout[p]===t);
+ if(pieces.length!==num)throw Error(t+' count '+pieces.length);
+ for(const p of pieces){
+  const item=modules.get(p);
+  if(!detailHeight(item.x,item.y))throw Error('cannot pick '+p);
+  if(rotation&&faces(item.shape,0)!==faces(item.shape,rotation))throw Error('asymmetric piece '+t);
+ }
+}
+for(const family of [[911,909,925,913],[912,910,924,926],[916,914,928,918],[917,915,927,929]]){
+ for(let k=0;k<4;k++)if(faces(patterns.get(String(family[0])),k)!==faces(patterns.get(String(family[k])),0))throw Error('gallery mismatch '+family[k]);
+}
+const nextMask=m=>(m&7)<<1|(m&8)>>3;
+for(const [code,shape] of stations){
+ const rotated=nextMask(code)|nextMask(code>>4)<<4|nextMask(code>>8)<<8;
+ if(faces(shape,1)!==faces(stations.get(rotated)??transfer(rotated),0))throw Error('asymmetric tower '+code);
+}
+for(const [mask,shape] of tracks){
+ const rotated=nextMask(mask)|(mask&48);
+ if(faces(shape,1)!==faces(tracks.get(rotated)??junction(rotated,rotated&16),0))throw Error('asymmetric tube '+mask);
+}
+console.log('Quarter-turn geometry matches for',stations.size,'tower and',tracks.size,'tube configurations');
+const ports=['NS','EW','','E','N','S','W','E','N','S','W','SW','NE','ES','NW','EW'];
+function rim(p,k){
+ const {first,n}=modules.get(p),points=new Set();
+ const x=p%100*32+16,y=(Math.floor(p/100)%100)*32+16,z=Math.floor(p/10000)*16;
+ for(let i=first*8;i<(first+n)*8;i+=8){
+  const a=detailData[i]-x,b=detailData[i+1]-y,h=detailData[i+2]-z;
+  if([-b,a,b,-a][k]===16&&h>=0&&h<16)points.add([k%2?b:a,h].join());
+ }
+ return [...points].sort().join('|');
+}
+let joins=0,docks=0,external=0;
+const perDirection=[0,0,0,0],groups={};
+for(let p=0;p<layout.length;p++){
+ const t=layout[p];
+ if(t>=72&&t<=93||t===209||t===210){if(!replaced.has(p)||!modules.has(p))throw Error('missing transit '+p)}
+ if(t===90){
+  const item=modules.get(p),{x,y,z,first,n}=item;
+  // Some stations sit under a higher residential roof. Check their own mesh as well as the pick.
+  let crest=0;for(let i=first*8+2;i<(first+n)*8;i+=8)crest=Math.max(crest,detailData[i]);
+  if(crest!==z+48||detailHeight(x,y)<z+48)throw Error('missing roof '+p);
+  let links=0;
+  for(let dz=0;dz<3;dz++)for(let k=0;k<4;k++)if(rim(p+dz*10000,k))links++;
+  groups[links]=(groups[links]||0)+1;
+ }
+ if(t<72||t>87)continue;
+ for(const dir of ports[t-72]){
+  const k='NESW'.indexOf(dir),next=p+[-100,1,100,-1][k],other=layout[next],a=rim(p,k);
+  if(!a||a.split('|').length!==28)throw Error('incomplete arch '+p+' '+dir+' '+a);
+  if(other===208){external++;continue}
+  if(a!==rim(next,(k+2)%4))throw Error('mismatched join '+p+' '+dir);
+  if(other>=88&&other<=90){docks++;perDirection[(k+2)%4]++}else joins++;
+ }
+}
+console.log({towers:towers.length,tubes:tubes.length,posts:posts.length,walks:walks.length,variants:stations.size,joins,docks,external,perDirection,groups});
+if(towers.length!==111||tubes.length!==424||posts.length!==138||walks.length!==35||docks!==168||external!==8||groups[3]!==10)throw Error('wrong transit counts');
+let missing=0,covered=0,unchanged=0;
+for(const id of ids)for(let i=0;i<3185;i++){
+ const rgba=pix[atlasWidth*((id>>5)*64+8+Math.floor(i/65))+(id%32)*80+8+i%65];
+ const source=art[id*3185+i];
+ if(source){
+  for(let k=0;k<3;k++)if((rgba>>8*k&255)!==colors[3*source+k])throw Error('modified source');
+  unchanged++;
+ }else{
+  missing++;if(rgba!==0)covered++;
+ }
+}
+let baseFaces=0;
+for(let j=0;j<rectangles.length;j+=8){
+ const z=rectangles[j+2],t=rectangles[j+6],rear=rectangles[j+7];
+ if(z<32)baseFaces++;
+ if(!ids.has(t)||!ids.has(rear%1024))throw Error('bad tile');
+}
+console.log({placements:layout.filter(Boolean).length,ids:ids.size,unchanged,missing,covered,roofCount:roofs.length,baseFaces});
+if(baseFaces!==175016||roofs.length!==2||ids.size!==876||unchanged!==1124013||covered!==missing)throw Error('incomplete CITYMAP1 reconstruction');

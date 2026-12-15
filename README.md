@@ -1,0 +1,35 @@
+# Mega-Primus in 3D
+
+[Explore the city](https://khallmark.github.io/xcomapoc-3d-map/) in a browser with WebGL 2 and `DecompressionStream`. Pick Novice, Easy, Medium, Hard or Superhuman. Each map shows a different starting layout, not a saved game. Only the selected city downloads.
+
+Drag to pan, right-drag to orbit, scroll to zoom and double-click to focus. On a touchscreen use **Orbit** and pinch to zoom. **Home** fits the city, **R** resets the angle and **F** compares upscaling with point sampling. Try **Jump to → Senate** or **Transfer tower**, then switch to **Mesh** to see the underlying shapes. A link like `?map=4#transfer` opens a landmark directly.
+
+## Run the public version locally
+
+With Node.js 24 and Python 3, run these commands from the repository root. Use a new output directory on each build.
+
+```sh
+node pages.mjs scenes _site
+python3 -m http.server --directory _site --bind 127.0.0.1 8000
+```
+
+Open the address printed by the server. No install, disc, API keys or external asset host required. In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate the five scenes and publish only the contents of `_site` once Pages is enabled.
+
+## What's public
+
+The WebGL viewer comes from [OpenApoc](https://github.com/khallmark/OpenApoc). The scenes contain exterior shapes, placements, reduced day and dusk colors sampled per face, a minimap boundary and camera presets. Anything rendered by a browser can be copied, including the visible street layout. These files do not contain the original sprite sheets, game maps in their original format, collision tables, executables or building records. Some hidden faces are inferred from symmetry. The demo has no simulation or interiors.
+
+## Rebuild geometry privately
+
+Viewer and shader changes need only the public build above. To change reconstruction rules, use your own game CD image, [uv](https://docs.astral.sh/uv/) and Node locally. Only run the validator and baker on a page you built yourself: they execute the model code in it.
+
+```sh
+uv run assemble.py /path/to/cd.iso
+node validate.mjs
+node bake.mjs build/city-explorer/index.html build/review
+node pages.mjs build/review build/preview
+```
+
+Never serve or upload `build/city-explorer/index.html`. It contains original data for the offline projection and voxel diagnostics. Serve only `build/preview` to review the new scenes. After review, replace only the five `scenes/city-*.bin` files. GitHub Actions never needs access to the source material.
+
+The code is licensed under GPL-3.0 (see LICENSE). This is an unofficial fan project. Original game art and trademarks belong to their respective owners.

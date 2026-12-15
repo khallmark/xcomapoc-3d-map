@@ -1,0 +1,416 @@
+// Recover a continuous view before projecting it. A single CITY sprite can contain
+// both a finished facade and debris that is covered by the next sprite upstairs.
+const modules=new Map(), sheets=[], instances=[];
+let sheetX=8,sheetY=2180,rowHeight=0;
+function composite(rows,size=1){
+ const w=size*64+1,h=16*rows.length+32*size+1,image=new Uint8Array(w*h);
+ rows.forEach((row,k)=>row.forEach((t,i)=>{
+  if(!t)return;
+  const x=i%size,y=Math.floor(i/size),l=32*(size-1+x-y),v=16*(rows.length-1-k+x+y);
+  for(let b=0;b<49;b++)for(let a=0;a<65;a++){
+   const color=art[t*3185+b*65+a];if(color)image[(v+b)*w+l+a]=color;
+  }
+ }));
+ // Extend the outline for filtering at grazing angles.
+ for(let i=0;i<w;i++){
+  let last=0;
+  for(let j=0;j<h;j++)if(image[j*w+i])last=image[j*w+i];else image[j*w+i]=last;
+  for(let j=h-1;j>=0;j--)if(image[j*w+i])last=image[j*w+i];else image[j*w+i]=last;
+ }
+ return sheet(image,w,h);
+}
+function sheet(image,w,h){
+ if(sheetX+w+15>atlasWidth){sheetX=8;sheetY+=rowHeight+12;rowHeight=0}
+ const ox=sheetX,oy=sheetY;sheetX+=w+15;rowHeight=Math.max(rowHeight,h);
+ if(sheetX>atlasWidth||oy+h>=atlasHeight-1)throw Error('Composite atlas overflow');
+ sheets.push({x:ox,y:oy,w,image});
+ return (u,v)=>[ox+clamp(u,1,w-2),oy+clamp(v,1,h-2)];
+}
+const stack=(...tiles)=>composite(tiles.map(t=>[t]));
+const turnXY=(x,y,k)=>[[x,y],[-y,x],[-x,-y],[y,-x]][k];
+function model(){
+ const vertices=[];
+ function quad(a,b,c,d,paint,light=1){
+  const flat=typeof paint==='number';
+  for(const p of [a,b,c,a,c,d]){
+   const [u,v]=flat?[paint+.5,atlasHeight-.5]:paint(...p);
+   vertices.push(...p,light,u,v,+flat,0);
+  }
+ }
+ function frustum(x,y,w,z,X,Y,W,Z,sides,cap){
+  const corners=(a,b,r,h)=>[[-r,-r],[r,-r],[r,r],[-r,r]].map(([i,j])=>[a+i,b+j,h]);
+  const l=corners(x,y,w,z),u=corners(X,Y,W,Z);
+  for(let i=0;i<4;i++){
+   const j=(i+1)%4;
+   quad(l[i],l[j],u[j],u[i],Array.isArray(sides)?sides[i]:sides,[.86,.83,1,.97][i]);
+  }
+  if(cap)quad(...u,cap);
+ }
+ return {vertices,quad,frustum};
+}
+function place(shape,p,k=0,levels=1,radius=24){
+ const x=(p%100)*32+16,y=(Math.floor(p/100)%100)*32+16,z=Math.floor(p/10000)*16;
+ const instance={shape,x,y,z,k,radius};instances.push(instance);
+ for(let i=0;i<levels;i++){const pos=p+i*10000;replaced.add(pos);modules.set(pos,instance)}
+ return instance;
+}
+
+// The rounded side faces +X. Each sheet has its own lighting. Use both rear
+// views for the shell and the two forward views for the blades and arch.
+function makeVent(){
+ const shape=makeWall(false,false,true),{quad}=shape;
+ const views=[stack(132,126,122),stack(133,127,123),stack(131,128,124),stack(130,129,125)];
+ const sample=(k,u,v)=>{
+  const [x,y]=views[k](u,v),s=sheets[k];return s.image[(Math.floor(y)-s.y)*s.w+Math.floor(x)-s.x];
+ };
+ // Trace the three overlapping metal courses. Keep their seams horizontal
+ // rather than projecting the curved seam from one side onto the other.
+ const levels=[[10,16],[21,15.7],[21.6,15],[22,15.8],[27,15.2],[33.5,14],[34,13.3],[34.5,14],[38,12.9],[42,11],[45,8],[47,5],[48,0]];
+ for(let j=1;j<levels.length;j++){
+  const [z,r]=levels[j-1],[Z,R]=levels[j];
+  const shell=(a,r,z)=>[r*Math.cos(a),r*Math.sin(a),z];
+  for(let i=-12;i<12;i++){
+   const a=i*Math.PI/24,b=(i+1)*Math.PI/24,k=i>=0?0:1;
+   const skin=(x,y,h)=>{
+    const v=j<3?55:j<7?43:clamp(69-h,21,31);
+    const u=(j<7?32:35)-y*(j<7?.73:.54);
+    return views[k](k?Math.min(u-1,j<3?34:37):Math.max(u,j<7?21:24),v);
+   };
+   quad(shell(a,r,z),shell(b,r,z),shell(b,R,Z),shell(a,R,Z),j===2||j===6?147:skin);
+  }
+  for(const sign of [-1,1]){
+   const band=(x,w,h)=>[x,sign*w,h];
+   const red=sign>0?sample(0,15,42):j<9?sample(1,47,42):[39,38,36,34][j-9];
+   quad(band(-8,r,z),band(0,r,z),band(0,R,Z),band(-8,R,Z),red,.87+.16*j/levels.length);
+   quad(band(-8,r,z),band(-8,r*.86,z),band(-8,R*.86,Z),band(-8,R,Z),39);
+   quad(band(-8,r*.86,z),band(-5,r*.86,z),band(-5,R*.86,Z),band(-8,R*.86,Z),182);
+  }
+  quad([-5,-r,z],[-5,r,z],[-5,R,Z],[-5,-R,Z],87);
+ }
+ // Sample one slat in each lit orientation, rectifying the diagonal first.
+ // Repeat along the height with a real recess behind every blade.
+ const blade=(k,phase)=>{
+  const u=k===3?25:39;
+  return sample(k,u,35+phase);
+ };
+ for(let i=0;i<5;i++){
+  const z=16+5.9*i,w=[13.6,13.3,12.8,11.7,10][i],W=[13.3,12.8,11.7,10,6.4][i];
+  quad([-8,-w,z+1],[-8,w,z+1],[-5,W,z+4.4],[-5,-W,z+4.4],blade(3,-1));
+  quad([-8,-w,z],[-8,w,z],[-8,w,z+1],[-8,-w,z+1],blade(2,1));
+  quad([-8,-w,z+1],[-8,w,z+1],[-7.5,w,z+2],[-7.5,-w,z+2],blade(3,2));
+ }
+ quad([-16,-15,13],[-16,15,13],[-8,15,16],[-8,-15,16],23);
+ return shape;
+}
+// A straight section and two kinds of bend share a cross-section, including
+// a recessed stripe six units in from the outside of the city.
+function makeWall(bend,inside,top){
+ const shape=model(),{quad}=shape;
+ const stripe=inside?6:26;
+ const profile=[[2,-2],[0,3],[0,11],[2,14],[stripe-1.5,14],[stripe-1.5,13.5],[stripe,13.5],[stripe+1,13.5],[stripe+1,14],[30,14],[31,13],[32,11],[32,3],[30,-2]];
+ const shades=[26,24,20,22,27,182,35,26,22,21,22,25,27];
+ const steps=bend?12:1;
+ function point(i,[r,z]){
+  const theta=i*Math.PI/(2*steps);
+  return bend?[-16+r*Math.cos(theta),-16+r*Math.sin(theta),z]:[r-16,32*i-16,z];
+ }
+ for(let i=0;i<steps;i++)for(let j=0;j<profile.length-1;j++){
+  if(!top&&j>3&&j<9)continue;
+  const a=profile[j],b=profile[!top&&j===3?9:j+1];
+  quad(point(i,a),point(i+1,a),point(i+1,b),point(i,b),shades[j],j>=10?.82+.12*Math.sin(i*Math.PI/steps):1);
+ }
+ for(const i of [0,steps])quad(point(i,[2,-2]),point(i,[30,-2]),point(i,[30,13.5]),point(i,[2,13.5]),26);
+ return shape;
+}
+const vent=makeVent(),vents=[],walls=new Map();
+for(let p=10000;p<layout.length;p++){
+ const t=layout[p];
+ if(t>=122&&t<=125){
+  const k=t-122;
+  if(layout[p-10000]===126+k&&layout[p-20000]===[132,133,131,130][k]){
+   vents.push(place(vent,p-20000,k,3));
+  }
+ }
+ if(t<110||t>121)continue;
+ const bend=t<118,inside=t<114,top=!(layout[p+10000]>=110&&layout[p+10000]<=133);
+ const k=bend?[2,3,1,0][(t-110)%4]:[2,3,1,0][t-118];
+ const key=4*Number(bend)+2*Number(inside)+Number(top);
+ if(!walls.has(key))walls.set(key,makeWall(bend,inside,top));
+ place(walls.get(key),p,k);
+}
+
+function makeTower(rows){
+ const shape=model(),{quad,frustum}=shape,view=composite(rows,3);
+ // Both facades in the composite are unobstructed between the corner shafts.
+ // Unskew those panels separately; do not carry the shaft across a side wall.
+ const front=(x,y,z)=>view(58+x*.92,210+.46*x-z);
+ const right=(x,y,z)=>view(134-y*.92,210+.46*y-z);
+ const panels=[(x,y,z)=>front(-x,-y,z),right,front,(x,y,z)=>right(-x,-y,z)];
+ for(let k=0;k<4;k++){
+  const edge=(u,v,z)=>[...turnXY(u,-v,k),z];
+  const profile=[[16,37],[43,37],[46,38],[58,38],[61,36],[87,36],[89,38],[94,38],[96,36],[125,36],[127,38],[128,38]];
+  for(let j=1;j<profile.length;j++){
+   const [z,w]=profile[j-1],[Z,W]=profile[j];
+   quad(edge(-23,w,z),edge(23,w,z),edge(23,W,Z),edge(-23,W,Z),panels[k]);
+  }
+  // Tapered red ribs meet the four white diagonal roof beams.
+  quad(edge(-3,0,140),edge(3,0,140),edge(3,38,128.2),edge(-3,38,128.2),33);
+  for(const s of [-3,3])quad(edge(s,0,128),edge(s,0,140),edge(s,38,128.2),edge(s,38,128),39);
+  const beam=(u,v,z)=>edge((v+u)*Math.SQRT1_2,(v-u)*Math.SQRT1_2,z);
+  quad(beam(-3,0,140.3),beam(3,0,140.3),beam(3,44,140.3),beam(-3,44,140.3),16);
+  for(const s of [-3,3])quad(beam(s,0,128),beam(s,0,140.3),beam(s,44,140.3),beam(s,44,128),s>0?85:26);
+ }
+ frustum(0,0,34,16,0,0,34,127,110,16);
+ quad([-38,-38,128],[38,-38,128],[38,38,128],[-38,38,128],17);
+ const outline=[[21,21],[39,21],[41,24],[41,34],[34,41],[24,41],[21,39]];
+ for(let k=0;k<4;k++){
+  for(let i=0;i<outline.length;i++){
+   const point=(j,z)=>[...turnXY(...outline[j%outline.length],k),z];
+   const shaft=(x,y,z)=>{
+    const [a,b]=turnXY(x,y,(4-k)%4);
+    return view(96+(a-b)*.94,226-z-.22*Math.abs(a-b));
+   };
+   const end=i===0||i===6;
+   quad(point(i,0),point(i+1,0),point(i+1,126),point(i,126),end?110:shaft);
+   quad(point(i,126),point(i+1,126),point(i+1,138),point(i,138),i<3?85:26);
+  }
+  const [x,y]=turnXY(32,32,k);
+  frustum(x,y,8,128,x,y,9,142,[26,85,24,146],17);
+  frustum(x,y,9,142,x,y,10,144,19,(u,v)=>view(96+.82*((u-x)-(v-y)),16+.41*((u-x)+(v-y))));
+ }
+ return shape;
+}
+for(let p=0;p<layout.length;p++)if(layout[p]===573){
+ const base=p-80000,rows=[];
+ for(let z=0;z<9;z++)rows.push([-101,-100,-99,-1,0,1,99,100,101].map(d=>layout[base+z*10000+d]));
+ if(rows[8].some(t=>t<565||t>573))continue;
+ // Only the corner shafts reach the pavement. Keep the grove under the centre.
+ const tower=place(makeTower(rows),base,0,0,62);
+ for(let z=0;z<9;z++)for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+  const pos=base+z*10000+100*j+i;
+  if(z||layout[pos]>=359){replaced.add(pos);modules.set(pos,tower)}
+ }
+}
+
+// The support sprites 904–906 have solid collision cubes, even between the
+// struts. Match their open silhouettes without altering the raw voxel mode.
+function house(tall){
+ const shape=model(),{frustum}=shape,lower=stack(908,907),cap=stack(896);
+ function floor(z){
+  const side=(x,y,h)=>lower(32+x-y,48+(x+y)*.5-(h-z));
+  const rear=(x,y,h)=>side(-x,-y,h);
+  frustum(0,0,16,z,0,0,16,z+32,[rear,side,side,rear],side);
+ }
+ floor(0);
+ for(const i of [-1,1])for(const j of [-1,1]){
+  const x=9*i,y=9*j;
+  if(tall){
+   const metal=[84,85,79,80];
+   frustum(i*12,j*12,2.7,32,x,y,1.9,47,metal);
+   frustum(x,y,1.9,47,x,y,1.9,82,metal);
+   frustum(x,y,1.9,82,x,y,6,94,metal);
+  }else{
+   for(const dir of [-1,1]){
+    const foot=[159,123,93,94];
+    frustum(x+dir*4,y,2.8,32,x+dir,y,2,47,foot);
+    frustum(x,y+dir*4,2.8,32,x,y+dir,2,47,foot);
+   }
+   frustum(x,y,4,46,x,y,5,64,[123,123,176,119],119);
+  }
+ }
+ if(tall)frustum(0,0,15,93,0,0,16,96,80,77);else floor(64);
+ const roof=(x,y,h)=>cap(32+x-y,128-h+(x+y)*.5);
+ frustum(0,0,15,96,0,0,16,104,159,roof);
+ return shape;
+}
+const homes=[house(false),house(true)],raised=[];
+for(let p=0;p<layout.length;p++)if(layout[p]===908){
+ const tall=layout[p+20000]===948;
+ const recipe=tall?[908,907,948,951,951,950,896]:[908,907,906,904,908,907,896];
+ if(recipe.every((t,i)=>layout[p+i*10000]===t))raised.push(place(homes[+tall],p,0,7));
+}
+
+for(const lot of lots)roof(...lot);
+
+// Reuse the padded sprite cells rather than allocating new composite sheets.
+function tilePaint(t){
+ return (x,y,z)=>[80*(t%32)+40+x-y,64*(t>>5)+40+(x+y)/2-z];
+}
+// The bridge sprites include an isometric side view. Keep that strip off the
+// asphalt: use the matching street artwork and build the girder in world Z.
+function girder(shape,a,b,depth,start=0,end=8){
+ const [x,y,z]=a,[X,Y,Z]=b;
+ const point=(u,h)=>[x+(X-x)*u,y+(Y-y)*u,z+(Z-z)*u-h];
+ const strip=(l,r,top,bottom,color)=>shape.quad(point(l,top),point(r,top),point(r,bottom),point(l,bottom),color);
+ strip(0,1,0,.5,79);strip(0,1,depth-.4,depth,85);
+ // Clip the repeating ribs to each chord so they keep the same spacing
+ // on the short inside arc and the longer outside arc.
+ for(let i=Math.floor(start);i<end;i++){
+  const u=f=>clamp((i+f-start)/(end-start),0,1);
+  for(const [l,r,color] of [[0,.22,78],[.22,.36,85],[.36,1,83]]){
+   if(u(l)<u(r))strip(u(l),u(r),.5,depth-.4,color);
+  }
+ }
+}
+// Re-ink the markings in road coordinates, with padding for mip filtering.
+// Sample the repeating, unmarked part of sprite 14 for the asphalt grain.
+function pavement(length,width,mark){
+ const scale=4,pad=8,w=length*scale+2*pad,h=width*scale+2*pad;
+ const image=new Uint8Array(w*h);
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+  const x=(i+.5-pad)/scale,y=(j+.5-h/2)/scale;
+  const s=(x*2+8)%8-4,r=(y*2+40)%4-7;
+  const u=Math.floor(32+s-r),v=Math.floor(30+(s+r)/2);
+  image[j*w+i]=mark(x,y)||art[14*3185+65*v+u];
+ }
+ const sample=sheet(image,w,h);
+ return (x,y)=>sample(pad+x*scale,h/2+y*scale);
+}
+const dash=s=>Math.abs((s+8)%8-4)<3;
+const road=pavement(8,22,(s,w)=>{
+ if(Math.abs(w)>=10.25)return 26;
+ if(Math.abs(w)<1&&dash(s))return 139;
+});
+// The three-way crossing has a short incoming stripe and a dotted give-way line.
+const tee=pavement(32,32,(s,w)=>{
+ const d=Math.abs(s-16);
+ if(Math.abs(w)<1&&dash(s))return 139;
+ if(w>-15&&w<-12&&d<1)return 139;
+ if(Math.abs(w+10)<.75&&d<10&&Math.abs((s+2)%4-2)<1)return 139;
+ if(w>10.25||w<-10.25&&d>10.25){
+  if(Math.abs(w)<11||w<0&&d<11)return 26;
+  return 22;
+ }
+});
+function bridge(t){
+ const shape=model(),bend=t===39,bank=t===52,ramp=bank||t===54||t===55;
+ const vertical=t===32||t===34||t===55;
+ function point(s,w){
+  if(bend){
+   const a=(s+16)*Math.PI/64;
+   return [(16+w)*Math.cos(a)-16,(16+w)*Math.sin(a)-16,2];
+  }
+  return [...(vertical?[w,s]:[s,w]),ramp?10-s/2:2];
+ }
+ // The earth continues under the deck, two units below the pavement.
+ if(bank){
+  shape.quad([-16,-16,16],[16,-16,0],[16,16,0],[-16,16,16],tilePaint(60));
+  // Unskew the original 32×4 girder: each column starts one row lower.
+  // Enlarge texels before filtering and pad the edges to keep grass out.
+  const trim=new Uint8Array(144*32);
+  for(let j=0;j<32;j++)for(let i=0;i<144;i++){
+   const u=4+clamp((i-8)>>2,0,31),v=u+7+clamp((j-8)>>2,0,3);
+   trim[j*144+i]=art[t*3185+65*v+u];
+  }
+  const sample=sheet(trim,144,32);
+  const side=(x,y,z)=>sample(8+4*(x+16),8+8*(10-x/2-z));
+  for(const w of [-11,11])shape.quad([-16,w,16],[16,w,0],point(16,w),point(-16,w),side);
+ }
+ // A radius-16 quarter turn fits three repeats rather than four.
+ const depth=4,steps=bend?24:4;
+ for(let i=0;i<steps;i++){
+  const s=32*i/steps-16,S=32*(i+1)/steps-16;
+  for(const [l,r] of bend?[[-11,-2],[-2,2],[2,11]]:[[-11,11]]){
+   shape.quad(point(s,l),point(S,l),point(S,r),point(s,r),(x,y)=>{
+    const u=bend?48*Math.atan2(y+16,x+16)/Math.PI-8*Math.floor(i/8):(vertical?y:x)-s;
+    const w=bend?Math.hypot(x+16,y+16)-16:vertical?x:y;
+    return road(u,w);
+   });
+  }
+  if(bank)continue;
+  const top=[point(s,-11),point(S,-11),point(S,11),point(s,11)];
+  shape.quad(...top.map(([x,y,z])=>[x,y,z-depth]),86);
+  for(const w of [-11,11]){
+   const ribs=bend?Math.round((16+w)*Math.PI/8):8;
+   girder(shape,point(s,w),point(S,w),depth,ribs*i/steps,ribs*(i+1)/steps);
+  }
+ }
+ return shape;
+}
+// The approach slabs widen into sidewalks. Their source sprites also contain
+// projected supports, including the four piers under the downtown crossing.
+function approach(t){
+ const shape=model();
+ if(t>=43&&t<=47){
+  const paint=t===47?tilePaint(30):(x,y)=>{
+   const [s,w]=turnXY(x,y,t-43);
+   return tee(s+16,w);
+  };
+  shape.quad([-16,-16,2],[16,-16,2],[16,16,2],[-16,16,2],paint);
+ }else{
+  // Ease back to the street sprite's one-unit offset across the approach.
+  // Only remap the lane stripe, leaving the sidewalk edges in place.
+  const vertical=t%2,paint=tilePaint(14+vertical);
+  const point=(s,w)=>vertical?[w,s,2]:[s,w,2];
+  for(const [l,r] of [[-16,-4],[4,16]])shape.quad(point(-16,l),point(16,l),point(16,r),point(-16,r),paint);
+  for(let s=-16;s<16;s+=8){
+   shape.quad(point(s,-4),point(s+8,-4),point(s+8,4),point(s,4),(x,y)=>{
+    const along=vertical?y:x,across=vertical?x:y;
+    const offset=t===19?1:(16+(t<50?-along:along))/32;
+    return road(along-s,across-offset);
+   });
+  }
+ }
+ for(let k=0;k<4;k++)girder(shape,[...turnXY(-16,-16,k),2],[...turnXY(16,-16,k),2],2);
+ if(t===19)for(const x of [-12,12])for(const y of [-9,9]){
+  shape.frustum(x,y,1.8,2,x,y,1.8,14,[84,85,81,79]);
+ }
+ return shape;
+}
+// The uphill tunnel view is edge-on. Rotate its downhill counterpart instead.
+function ramp(t){
+ const shape=model(),paint=tilePaint(t);
+ const point=(s,w,z)=>t===938?[w,s,z]:[s,w,z];
+ shape.quad(point(-16,-16,18),point(16,-16,2),point(16,16,2),point(-16,16,18),(x,y,z)=>paint(x,y,z-2));
+ for(const w of [-16,16])shape.quad(point(-16,w,0),point(16,w,0),point(16,w,2),point(-16,w,18),26);
+ return shape;
+}
+const smooth=new Map();
+for(const t of [31,32,34,39,54,55])smooth.set(t,[bridge(t)]);
+smooth.set(40,[smooth.get(39)[0],2]);smooth.set(41,[smooth.get(39)[0],1]);
+const narrowDecks=new Set(smooth.keys());
+smooth.set(52,[bridge(52)]);
+for(const t of [19,43,44,45,46,47,48,49,50,51])smooth.set(t,[approach(t)]);
+for(const t of [937,938])smooth.set(t,[ramp(t)]);
+smooth.set(939,[smooth.get(938)[0],2]);
+smooth.set(940,[smooth.get(937)[0],2]);
+for(let p=0;p<layout.length;p++){
+ const patch=smooth.get(layout[p]);
+ if(patch)place(patch[0],p,patch[1]);
+}
+
+// The embankments around the homes are ramps. Sample their uphill faces from
+// the opposite downhill sprite; otherwise the exposed voxel risers show soil.
+const slopes=new Map();
+for(let p=0;p<layout.length;p++){
+ const t=layout[p];if(t<60||t>71)continue;
+ if(!slopes.has(t)){
+  const shape=model(),corners=[[-16,-16],[16,-16],[16,16],[-16,16]].map(([x,y])=>{
+   const i=(x+16?31:0)+32*(y+16?31:0);return [x,y,occupied(t,i+15*1024)?16:0];
+  });
+  const grass=axis=>{
+   const face=tilePaint(axis===0?60:61);
+   return (x,y,z)=>{
+    if(axis===0)x=16-2*z;else y=16-2*z;
+    return face(x,y,z);
+   };
+  };
+  if(t>=64){
+   const n=corners.findIndex(p=>p[2]===(t<68?16:0));
+   const [a,b,c,d]=corners.slice(n).concat(corners.slice(0,n));
+   shape.quad(a,b,c,c,grass(n%2));shape.quad(a,c,d,d,grass(1-n%2));
+  }else shape.quad(...corners,grass(t%2));
+  // A road can cut across the bank, exposing the side below its incline.
+  const soil=tilePaint(2);
+  for(let i=0;i<4;i++){
+   const a=corners[i],b=corners[(i+1)%4];
+   if(a[2]||b[2])shape.quad(a,b,[b[0],b[1],0],[a[0],a[1],0],i===0||i===3?(x,y,z)=>soil(-x,-y,z):soil);
+  }
+  slopes.set(t,shape);
+ }
+ place(slopes.get(t),p);
+}
+
+/*buildings*/
+/*vegetation*/
+/*transit*/

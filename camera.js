@@ -1,0 +1,179 @@
+gl.frontFace(gl.CW);
+const ctx=map.getContext('2d'), mini=ctx.createImageData(400,400);
+for(let y=0;y<400;y++)for(let x=0;x<400;x++){
+ const z=height[(y*8+4)*3200+x*8+4],idx=(y*400+x)*4;
+ const c=z>30?[74+z,102+z,116+z]:z>16?[126,165,177]:outside[(y>>2)*100+(x>>2)]?[30,49,61]:[47,91,96];
+ mini.data.set([...c,255],idx);
+}
+let X,Y,Z,angle,tilt,s,style=0,turn=false,queued=false,settle,fit=false;
+const rad=Math.PI/180;
+// At 45° yaw and 30° pitch a 32-unit step projects to (32,16), while
+// a 16-slice floor must rise by 16 pixels, not 16 * sqrt(3/2).
+const vertical=pitch=>Math.sqrt(2/3)*Math.cos(pitch);
+function fitScale(yaw=angle,pitch=tilt){
+ const side=3200*(Math.abs(Math.sin(yaw))+Math.abs(Math.cos(yaw)));
+ return Math.min((innerWidth-32)/side,Math.max(1,innerHeight-100)/(side*Math.sin(pitch)+160*vertical(pitch)));
+}
+function plane(u,v,z=Z){
+ const a=Math.cos(angle),b=Math.sin(angle),d=(v/s+(z-Z)*vertical(tilt))/Math.sin(tilt);
+ return [X+b*u/s+a*d,Y-a*u/s+b*d];
+}
+function draw(moving=false){
+ queued=false;
+ if(fit)s=fitScale();
+ const w=innerWidth,h=innerHeight,k=Math.min(moving?1:devicePixelRatio,Math.sqrt((moving?860000:3600000)/(w*h)));
+ const width=Math.round(w*k),height=Math.round(h*k);
+ if(city.width!==width||city.height!==height){city.width=width;city.height=height}
+ gl.viewport(0,0,width,height); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=vertical(tilt);
+ gl.uniform3f(uniform('center'),X,Y,Z);gl.uniform4f(uniform('angle'),a,b,t,c);
+ gl.uniform2f(uniform('scale'),s*2/w,s*2/h);gl.uniform1i(uniform('style'),style);
+ if(style&&!comparisonShade)comparisonShade=upload(3,'shadows',3200,3200,referenceShadows());
+ gl.uniform1i(uniform('shadows'),style?3:1);
+ let first=-1,end=0;
+ function flush(){
+  if(first<0)return;
+  gl.drawElements(gl.TRIANGLES,(end-first)*6,gl.UNSIGNED_INT,first*24);first=-1;
+ }
+ for(const chunk of chunks){
+  const dx=chunk.x-X,dy=chunk.y-Y;
+  if(Math.abs(dx*b-dy*a)>w/(2*s)+114||Math.abs((dx*a+dy*b)*t-(80-Z)*c)>h/(2*s)+114*t+80*c){flush();continue}
+  if(first<0)first=chunk.start;end=chunk.start+chunk.n;
+ }
+ flush();
+ if(!style){
+  gl.bindVertexArray(detailVAO);gl.disable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),1);
+  function finish(){if(first>=0)gl.drawArrays(gl.TRIANGLES,first,end-first);first=-1}
+  for(const item of instances){
+   const dx=item.x-X,dy=item.y-Y;
+   if(Math.abs(dx*b-dy*a)>w/(2*s)+item.radius||Math.abs((dx*a+dy*b)*t-(80-Z)*c)>h/(2*s)+item.radius*t+80*c){finish();continue}
+   if(first<0)first=item.first;end=item.first+item.n;
+  }
+  finish();gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
+ }
+ ctx.putImageData(mini,0,0);ctx.beginPath();
+ for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+  const [x,y]=plane(w*i/2,h*j/2,16);ctx.lineTo(x/8,y/8);
+ }
+ ctx.closePath();ctx.fillStyle='#84d9ff30';ctx.fill();ctx.lineWidth=5;ctx.strokeStyle='#ffda8d';ctx.stroke();
+ ctx.beginPath();ctx.arc(X/8,Y/8,6,0,Math.PI*2);ctx.fillStyle='#ffda8d';ctx.fill();
+ $('xy').textContent=[X,Y].map(v=>String(Math.min(99,v>>5)).padStart(2,'0')).join(', ');
+ $('scale').textContent=(s/fitScale(30*rad,27*rad)).toFixed(1)+'×';
+ $('reset').firstElementChild.style.transform=`rotate(${45-angle/rad}deg)`;
+}
+function update(){
+ X=clamp(X,0,3200);Y=clamp(Y,0,3200);tilt=clamp(tilt,9*rad,Math.PI/2);
+ // A late motion frame must not replace a full-resolution comparison or settled view.
+ if(!queued){queued=true;requestAnimationFrame(()=>{if(queued)draw(true)})}
+ clearTimeout(settle);settle=setTimeout(()=>draw(),150);
+}
+function jump(place){
+ fit=place==='all';angle=30*rad;tilt=31*rad;
+ if(fit){X=Y=1600;Z=26;tilt=27*rad;s=fitScale()}
+ else if(place==='center'){
+  // The Novice skyline falls on open ground on Easy and Medium.
+  const [x,y]=[[60,57],[28,34],[34,23],[60,57],[65,37]][number-1];
+  X=x*32;Y=y*32;Z=54;s=Math.min(Math.max(innerWidth/1050,innerHeight/1080),innerHeight/620);angle=33*rad;
+ }else{
+  const [x,y,z,w,h,yaw,pitch]=views[place];
+  X=x;Y=y;Z=z;s=Math.min(innerWidth/w,innerHeight/h);angle=yaw*rad;tilt=pitch*rad;
+ }
+ $('go').value='';update();
+}
+// Intersect one screen ray with the same occupied cells that generate the mesh.
+function pick(u,v){
+ const [px,py]=plane(u,v,160),[bx,by]=plane(u,v,0);
+ const dx=(px-bx)/160,dy=(py-by)/160,hit=style?0:detailHeight(bx,by,dx,dy);
+ const z=pickSurface(bx,by,dx,dy,hit);
+ return z?[bx+dx*z,by+dy*z,z]:[...plane(u,v),Z];
+}
+function zoom(mult,u=0,v=0){
+ const [x,y,z]=pick(u,v);
+ s=clamp(s*mult,fitScale()*.8,18);fit=false;
+ Z=z;[X,Y]=[x,y];const [tx,ty]=plane(u,v);X+=x-tx;Y+=y-ty;update();
+}
+function pan(dx,dy){fit=false;[X,Y]=plane(-dx,-dy);update()}
+function orbit(dx,dy){angle+=dx*rad;tilt+=dy*rad;update()}
+const pointers=new Map();let rotate=false,lastTap;
+city.oncontextmenu=e=>e.preventDefault();
+city.onpointerdown=e=>{
+ city.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);
+ rotate=turn!==Boolean(e.shiftKey||e.button!==0);
+ if(e.pointerType==='touch'){
+  if(pointers.size>1)lastTap=null;
+  else if(lastTap&&e.timeStamp-lastTap[2]<330&&Math.hypot(e.clientX-lastTap[0],e.clientY-lastTap[1])<20){focusPoint(e);lastTap=null}
+  else lastTap=[e.clientX,e.clientY,e.timeStamp];
+ }
+};
+city.onpointermove=e=>{
+ if(!pointers.has(e.pointerId))return;
+ const [x,y]=pointers.get(e.pointerId),dx=e.clientX-x,dy=e.clientY-y;
+ pointers.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pointers.size===2){
+  const [a,b]=[...pointers].find(([i])=>i!==e.pointerId)[1];
+  const ratio=Math.hypot(e.clientX-a,e.clientY-b)/Math.max(1,Math.hypot(x-a,y-b));
+  zoom(ratio,(x+a-innerWidth)/2,(y+b-innerHeight)/2);pan(dx/2,dy/2);
+ }else if(rotate)orbit(dx*.36,dy*.27);else pan(dx,dy);
+};
+city.onlostpointercapture=e=>pointers.delete(e.pointerId);
+city.addEventListener('wheel',e=>{
+ e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?18:e.deltaMode===2?innerHeight:1);
+ zoom(Math.exp(-clamp(delta*(e.ctrlKey?.012:.002),-.65,.65)),e.clientX-innerWidth/2,e.clientY-innerHeight/2);
+},{passive:false});
+function focusPoint(e){[X,Y,Z]=pick(e.clientX-innerWidth/2,e.clientY-innerHeight/2);fit=false;s=Math.min(18,s*2.5);update()}
+city.ondblclick=e=>{if(e.pointerType!=='touch'&&!e.sourceCapabilities?.firesTouchEvents)focusPoint(e)};
+function navigate(e){
+ const r=map.getBoundingClientRect();X=(e.clientX-r.left)/r.width*3200;Y=(e.clientY-r.top)/r.height*3200;
+ Z=45;if(fit)s=Math.min(innerWidth/780,innerHeight/480);fit=false;update();
+}
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);navigate(e)};
+map.onpointermove=e=>{if(map.hasPointerCapture(e.pointerId))navigate(e)};
+$('go').onchange=e=>{jump(e.target.value);e.target.blur()};$('all').onclick=()=>jump('all');
+const lighting=$('lighting');
+gl.uniform1i(uniform('lighting'),1);
+lighting.onclick=()=>{
+ const on=lighting.getAttribute('aria-pressed')!=='true';
+ lighting.setAttribute('aria-pressed',on);gl.uniform1i(uniform('lighting'),on);update();
+};
+$('dusk').onclick=()=>{
+ const dusk=$('dusk').getAttribute('aria-pressed')!=='true';
+ $('dusk').setAttribute('aria-pressed',dusk);
+ gl.uniform1i(uniform('dusk'),dusk);
+ const palette=dusk?evening:colors;
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
+ gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,atlasWidth,atlasHeight,gl.RGBA,gl.UNSIGNED_BYTE,paint(palette));
+ gl.generateMipmap(gl.TEXTURE_2D);update();
+};
+for(const id of ['pan','orbit'])$(id).onclick=()=>{
+ turn=id==='orbit';city.classList.toggle('turn',turn);
+ const labels=$('hint').querySelectorAll('b');labels[0].textContent=turn?'Right-drag':'Drag';labels[1].textContent=turn?'Drag':'Right-drag';
+ $('pan').setAttribute('aria-pressed',!turn);$('orbit').setAttribute('aria-pressed',turn);
+};
+const modes=[...$('styles').children];
+function setMode(i){
+ const mesh=i===modes.length-1;
+ style=mesh?0:Math.max(0,i-1);
+ lighting.disabled=i>1;
+ gl.uniform1i(uniform('unpainted'),mesh);
+ gl.uniform1i(uniform('upscale'),i===0);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,i===0?gl.LINEAR:gl.NEAREST);
+ modes.forEach((el,j)=>el.setAttribute('aria-pressed',i===j));
+}
+setMode(0);
+modes.forEach((b,i)=>b.onclick=()=>{setMode(i);draw()});
+$('reset').onclick=()=>{angle=45*rad;tilt=30*rad;update()};
+$('left').onclick=()=>orbit(-30,0);$('right').onclick=()=>orbit(30,0);
+$('plus').onclick=()=>zoom(1.45);$('minus').onclick=()=>zoom(1/1.45);
+window.onkeydown=e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return;
+ if(e.key.toLowerCase()==='f'&&!e.repeat)modes[modes[0].getAttribute('aria-pressed')==='true'?1:0].click();
+ const act={arrowup:()=>pan(0,45),arrowdown:()=>pan(0,-45),arrowleft:()=>pan(45,0),arrowright:()=>pan(-45,0),
+  w:()=>orbit(0,4),s:()=>orbit(0,-4),q:()=>orbit(-6,0),e:()=>orbit(6,0),r:$('reset').onclick,home:$('all').onclick,
+  '+':$('plus').onclick,'=':$('plus').onclick,'-':$('minus').onclick}[e.key.toLowerCase()];
+ if(act){e.preventDefault();act()}
+};
+window.onresize=update;city.addEventListener('webglcontextrestored',()=>location.reload());
+for(const option of [...$('go').options])if(option.value&&option.value!=='center'&&!views[option.value])option.remove();
+const initial=location.hash.slice(1);
+jump(initial&&[...$('go').options].some(o=>o.value===initial)?initial:'center');$('loading').hidden=true;

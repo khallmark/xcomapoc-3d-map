@@ -1,0 +1,17 @@
+# Explicit allowlist. Never add a local CD, offline HTML, captures or extracted data.
+/*
+!/.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/pages.yml
+!/LICENSE
+!/README.md
+!/*.js
+!/*.mjs
+!/assemble.py
+!/explore.template
+!/scenes/
+/scenes/*
+!/scenes/city-[1-5].bin

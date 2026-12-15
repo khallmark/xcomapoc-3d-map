@@ -1,0 +1,249 @@
+// WebGL renderer
+// Project along the skyline sweep's sun direction onto z=0. Leave room at
+// the edges for shadows from the highest (160 unit) buildings.
+const sunlight=`
+uniform bool casting;
+const vec3 toSun=vec3(-1.,.5,1.);
+vec3 lightSpace(vec3 point){
+ vec2 ground=point.xy-point.z*toSun.xy;
+ return vec3((ground+vec2(8.,88.))/3376.,(168.-point.z)/192.);
+}`;
+const vs=`#version 300 es
+${sunlight}
+layout(location=0) in vec4 cell;
+layout(location=1) in vec4 rect;
+uniform vec3 center;
+uniform vec2 scale;
+uniform vec4 angle;
+uniform int style;
+uniform bool detail;
+out vec3 world;
+out vec2 uv;
+flat out vec3 tile;
+vec4 project(vec3 point){
+ if(casting)return vec4(lightSpace(point)*2.-1.,1.);
+ vec3 p=point-center;
+ float depth=dot(p.xy,angle.xy);
+ return vec4(vec2(dot(p.xy,vec2(angle.y,-angle.x)),p.z*angle.w-depth*angle.z)*scale,
+             -(depth*angle.w+p.z*angle.z)/5000.,1.);
+}
+void main(){
+ if(detail){
+  world=cell.xyz;uv=rect.xy;tile=vec3(cell.w,-2.,rect.z);
+  gl_Position=project(world);return;
+ }
+ int dir=int(cell.w)&7;
+ vec2 q=vec2(gl_VertexID&1,(gl_VertexID>>1)&1);
+ vec2 xy=vec2(mod(rect.x,32.),floor(rect.x/32.))+vec2(mod(rect.y,64.),floor(rect.y/64.))*q;
+ float d=floor(cell.w/8.);
+ vec3 local=dir<2?vec3(d,xy):dir<4?vec3(xy.x,d,xy.y):vec3(xy,d);
+ if((cell.z>=32.&&style!=0)||(cell.z>=16.&&cell.z<32.&&style==0)){
+  gl_Position=vec4(2.,2.,2.,1.);return;
+ }
+ world=vec3(cell.xy,mod(cell.z,16.))*vec3(32.,32.,16.)+local;
+ gl_Position=project(world);
+ float plane=style==0?1.+mod(floor(rect.w/1024.),32.):32.-d;
+ if(style==0 && rect.w>=32768.)local.xy=32.-local.xy;
+ if(dir==1)local.x=plane;
+ if(dir==3)local.y=plane;
+ uv=vec2(32.+local.x-local.y,16.+(local.x+local.y)*.5-local.z);
+ tile=vec3(rect.z,mod(rect.w,1024.),float(dir));
+}`;
+const fs=`#version 300 es
+precision highp float;
+precision highp int;
+${sunlight}
+uniform highp sampler2DShadow sunDepth;
+uniform vec4 angle;
+uniform bool lighting,dusk;
+in vec3 world;
+in vec2 uv;
+flat in vec3 tile;
+uniform int style;
+uniform bool upscale,unpainted;
+uniform sampler2D atlas,shadows;
+out vec4 color;
+vec2 lookup(float id){return vec2(mod(id,32.)*80.,floor(id/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));}
+// Reconstruct between texel centers in sprite space. Favor the diagonal whose
+// endpoints agree, falling back to bilinear on flat areas or ambiguous dithering.
+vec3 reconstruct(vec2 coord){
+ vec2 p=coord-.5, f=fract(p);
+ ivec2 i=ivec2(floor(p));
+ vec3 a=texelFetch(atlas,i,0).rgb, b=texelFetchOffset(atlas,i,0,ivec2(1,0)).rgb;
+ vec3 c=texelFetchOffset(atlas,i,0,ivec2(0,1)).rgb, d=texelFetchOffset(atlas,i,0,ivec2(1,1)).rgb;
+ float ad=length(a-d), bc=length(b-c);
+ float edge=(bc-ad)/(ad+bc+.08);
+ float w=mix(f.x*f.y,edge>0.?min(f.x,f.y):max(f.x+f.y-1.,0.),abs(edge));
+ vec4 weights=vec4(1.-f.x-f.y+w,f.x-w,f.y-w,w);
+ // The original isometric trim advances two columns per row. If both
+ // continuations agree, interpolate across the run in half-row increments.
+ vec3 tl=texelFetchOffset(atlas,i,0,ivec2(-1,0)).rgb, tr=texelFetchOffset(atlas,i,0,ivec2(2,0)).rgb;
+ vec3 bl=texelFetchOffset(atlas,i,0,ivec2(-1,1)).rgb, br=texelFetchOffset(atlas,i,0,ivec2(2,1)).rgb;
+ float down=mix(length(tl-d),length(a-br),f.x), up=mix(length(bl-b),length(c-tr),f.x);
+ float slope=(up-down)/(up+down+.025);
+ float t=2.*f.y-(slope>0.?f.x:1.-f.x);
+ vec4 run=max(vec4(0.),1.-abs(t-vec4(0.,-1.,2.,1.)));
+ weights=mix(weights,slope>0.?run:run.yxwz,smoothstep(.4,.95,abs(slope)));
+ mat4x3 taps=mat4x3(a,b,c,d);
+ // Tighten transitions by reducing the weight of colors far from the estimate.
+ // Reweight whole colors, not channels, to avoid false hues on neon trim.
+ vec3 v=taps*weights;
+ vec4 dist=vec4(dot(a-v,a-v),dot(b-v,b-v),dot(c-v,c-v),dot(d-v,d-v));
+ weights/=.002+dist+.32*dot(weights,dist);
+ return taps*weights/dot(weights,vec4(1.));
+}
+vec4 surfaceSample(vec2 coord,vec2 size){
+ // The solid strips on custom meshes use a single palette entry, never its neighbors.
+ if(tile.y==-2.&&tile.z==1.)return texelFetch(atlas,ivec2(coord),0);
+ // Curved glass blends along the palette row, never into neighboring sprites.
+ if(coord.y>size.y-1.)return textureLod(atlas,coord/size,0.);
+ vec2 dx=dFdx(coord),dy=dFdy(coord);
+ // Straight street sprites cut through a dash at the tile boundary. Repeat
+ // the interior run, keeping the unwrapped gradients for mip selection.
+ if(tile.z==4.&&(tile.y==14.||tile.y==15.)){
+  bool alongX=tile.y==14.;
+  float s=mod(alongX?world.x:world.y,32.)-16.;
+  coord-=vec2(alongX?8.:-8.,4.)*round(s/8.);
+ }
+ if(!upscale)return textureGrad(atlas,coord/size,dx/size,dy/size);
+ float footprint=sqrt(max(dot(dx,dx),dot(dy,dy)));
+ // Fade into the existing mip chain before a screen pixel covers a whole texel.
+ if(footprint<=.4)return vec4(reconstruct(coord),texelFetch(atlas,ivec2(coord),0).a);
+ vec4 filtered=textureLod(atlas,coord/size,log2(footprint)+.2);
+ if(footprint<1.)filtered.rgb=mix(reconstruct(coord),filtered.rgb,smoothstep(.4,1.,footprint));
+ return filtered;
+}
+vec3 lightSurface(vec3 paint){
+ // The camera basis is left-handed. This order faces the viewer even on
+ // two-sided panels, independently of the model's triangle winding.
+ vec3 n=normalize(cross(dFdy(world),dFdx(world)));
+ vec3 eye=normalize(vec3(angle.xy*angle.w,angle.z));
+ vec3 sun=normalize(toSun);
+ float visible=texture(sunDepth,lightSpace(world));
+ float direct=max(0.,dot(n,sun))*visible;
+
+ // The palette already contains local contrast. Replace the old light
+ // multiplier and attenuate broad shadows less on pre-painted surfaces.
+ bool flatPaint=tile.y==-2.&&tile.z==1.;
+ float strength=(flatPaint?1.:.72)*(dusk?.66:1.);
+ vec3 ambient=vec3(.67,.72,.80)+.08*n.z;
+ // A horizontal surface in open daylight should retain its palette color.
+ vec3 key=dusk?vec3(.48,.29,.13):vec3(.375,.30,.18);
+ vec3 rgb=paint*mix(vec3(1.),ambient+key*direct,strength);
+
+ // No material IDs survive projection. Use soft palette families, so
+ // blended texels and the same colors on a model respond alike.
+ float glass=smoothstep(.16,.44,paint.b-paint.r)*smoothstep(.25,.6,paint.b);
+ float brass=smoothstep(.25,.58,paint.r-paint.b)*smoothstep(.07,.31,paint.g-paint.b);
+ float chroma=max(abs(paint.b-paint.r),abs(paint.b-paint.g));
+ float steel=(1.-smoothstep(.12,.25,chroma))*smoothstep(.28,.64,paint.b);
+ float shine=pow(max(0.,dot(n,normalize(sun+eye))),24.)*visible;
+ float rim=pow(1.-clamp(dot(n,eye),0.,1.),3.);
+ vec3 sky=dusk?vec3(.92,.56,.59):vec3(.65,.89,1.);
+ float horizon=1.-smoothstep(0.,.32,abs(reflect(-eye,n).z-.16));
+ vec3 reflection=sky*glass*(.04+.25*rim+.26*shine+.20*horizon);
+ reflection+=(steel*vec3(.86,.92,1.)+brass*vec3(1.,.79,.39))*(.32*shine+.08*rim+.10*horizon);
+ rgb+=(1.-rgb)*reflection*(dusk?.62:1.);
+ // Preserve the yellow lamp ramp, including illuminated dusk windows.
+ float lamp=smoothstep(.83,.97,min(paint.r,paint.g))*(dusk?1.:1.-smoothstep(.72,.87,paint.b));
+ return mix(rgb,paint,lamp);
+}
+void main(){
+ if(casting)return;
+ int dir=int(tile.z);
+ float light=dir==4?1.:dir==0?.68:dir==1?.92:dir==2?.87:.74;
+ float h=texture(shadows,world.xy/3200.).r*255.;
+ float sun=1.-.26*smoothstep(1.,3.,h-world.z);
+ vec3 clay=vec3(.78,.87,.96)*light*sun;
+ vec3 rgb=clay;
+ if(unpainted){
+  vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
+  rgb=vec3(.78,.87,.96)*(.7+.32*dot(normal,normalize(vec3(-.7,.45,1.))));
+ }else if(style==0){
+  vec2 size=vec2(textureSize(atlas,0));
+  vec2 coord=tile.y==-2.?uv:lookup(tile.y);
+  vec4 sampleColor=surfaceSample(coord,size);
+  // Quiet the repeating wasteland pattern outside the walls. Leave the
+  // diagnostic projection, roads and every structure on top untouched.
+  if(tile.y>=169.&&tile.y<=174.)
+   sampleColor.rgb=mix(dusk?vec3(.16,.16,.22):vec3(.24,.30,.29),sampleColor.rgb,.09);
+  if(lighting)rgb=lightSurface(sampleColor.rgb);
+  else{
+   rgb=sampleColor.rgb*(tile.y==-2.?tile.x:sun*(.56+.46*light));
+   if(sampleColor.r>.88&&sampleColor.g>.88&&sampleColor.b<.74)rgb=sampleColor.rgb;
+  }
+ }else if(style==1){
+  vec4 old=texelFetch(atlas,ivec2(lookup(tile.x)),0);
+  if(old.a>.5)rgb=old.rgb;
+ }
+ color=vec4(rgb,1.);
+}`;
+const program=gl.createProgram();
+for(const [kind,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+ const shader=gl.createShader(kind);gl.shaderSource(shader,src);gl.compileShader(shader);
+ if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+ gl.attachShader(program,shader);
+}
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+function uploadMesh(){
+ const vertices=new Uint16Array(rectangles.length*4),indices=new Uint32Array(rectangles.length/8*6);
+ for(let i=0;i<rectangles.length/8;i++){
+  const dir=rectangles[8*i+3]&7,base=i*4;
+  const forward=dir===0||dir===3||dir===4;
+  for(let j=0;j<32;j++)vertices[i*32+j]=rectangles[i*8+(j&7)];
+  const a=forward?base+1:base+2,b=forward?base+2:base+1;
+  indices.set([base,a,b,b,a,base+3],i*6);
+ }
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+}
+uploadMesh();
+for(let i=0;i<2;i++){
+ gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.UNSIGNED_SHORT,false,16,i*8);
+}
+const detailVAO=gl.createVertexArray();gl.bindVertexArray(detailVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,detailData,gl.STATIC_DRAW);
+for(let i=0;i<2;i++){
+ gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);
+}
+gl.bindVertexArray(null);
+const uniform=name=>gl.getUniformLocation(program,name);
+function upload(unit,name,w,h,bytes){
+ gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+ gl.texImage2D(gl.TEXTURE_2D,0,unit?gl.R8:gl.RGBA8,w,h,0,unit?gl.RED:gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,unit?gl.LINEAR:gl.NEAREST);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,unit?gl.LINEAR:gl.LINEAR_MIPMAP_LINEAR);
+ for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+ if(!unit){gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,3);gl.generateMipmap(gl.TEXTURE_2D)}
+ gl.uniform1i(uniform(name),unit);
+ return gl.getParameter(gl.TEXTURE_BINDING_2D);
+}
+const atlas=upload(0,'atlas',atlasWidth,atlasHeight,paint());upload(1,'shadows',3200,3200,shade);
+let comparisonShade;
+// Static scene: draw both sets of triangles from the sun just once. Unlike
+// the height field, this leaves space for light to pass under raised spans.
+function bakeSun(){
+ const size=3376,depth=gl.createTexture(),frame=gl.createFramebuffer();
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
+ gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,size,size);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
+ gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,depth,0);
+ gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+ if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Cannot create the sun shadow map.');
+ gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(uniform('sunDepth'),2);
+ gl.viewport(0,0,size,size);gl.clear(gl.DEPTH_BUFFER_BIT);
+ gl.disable(gl.CULL_FACE);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.25,6);
+ gl.uniform1i(uniform('casting'),1);
+ gl.drawElements(gl.TRIANGLES,rectangles.length/8*6,gl.UNSIGNED_INT,0);
+ gl.bindVertexArray(detailVAO);gl.uniform1i(uniform('detail'),1);
+ gl.drawArrays(gl.TRIANGLES,0,detailData.length/8);
+ gl.bindVertexArray(null);gl.uniform1i(uniform('detail'),0);gl.uniform1i(uniform('casting'),0);
+ gl.enable(gl.CULL_FACE);gl.disable(gl.POLYGON_OFFSET_FILL);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(frame);
+ gl.bindTexture(gl.TEXTURE_2D,depth);
+}
+bakeSun();

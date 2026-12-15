@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Mega-Primus · City explorer</title>
+    <style>
+      html,body{height:100%}
+      @media(max-width:375px){#title select{width:98px}#title button{padding:0 5px}#title h1{margin:0 2px;font-size:14px}}
+      *{box-sizing:border-box}body{margin:0;overflow:hidden;user-select:none;background:radial-gradient(ellipse at 50% 55%,#283f54,#101e30 71%,#0c1726);color:#f4f8ff;font:14px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--ice:#94e3f1;--line:#415568;--edge:max(18px,env(safe-area-inset-bottom));color-scheme:dark}
+      #city{display:block;position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}#city.turn{cursor:ew-resize}#city:active{cursor:grabbing}
+      header,footer{position:fixed;left:18px;right:18px;display:flex;justify-content:space-between;pointer-events:none;gap:8px}header{top:max(18px,env(safe-area-inset-top));align-items:flex-start}footer{bottom:var(--edge);align-items:flex-end}
+      .bar,aside,#loading{border:1px solid var(--line);border-radius:9px;background:rgba(10,24,40,.96);box-shadow:0 2px 12px #07101e5c;pointer-events:auto}.bar,section,h1{display:flex;align-items:center}.bar{padding:4px;gap:2px}section{gap:8px}h1{margin:0 6px;font-size:17px;letter-spacing:-.45px;gap:9px;white-space:nowrap}h1 svg{width:27px;height:25px}
+      button,select{font:inherit;font-size:13px;font-weight:550;cursor:pointer;color:#e1edf8;background:transparent;border:0;border-radius:5px;min-height:36px;padding:0 13px;touch-action:manipulation}select{width:138px;padding:0 6px;background:#1d354a}button:hover,select:hover{background:#2a465d;color:white}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid #ffd68a}button[aria-pressed=true]{color:#0d2535;background:var(--ice)}button:active{transform:translateY(1px)}button svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none;display:block;margin:auto}button.icon{width:38px;padding:0}i{height:21px;border-left:1px solid var(--line);margin:0 2px}
+      aside{padding:5px;width:164px}#map{width:100%;display:block;cursor:crosshair;touch-action:none;border-radius:4px}#coords{font:12px ui-monospace,monospace;display:flex;justify-content:space-between;padding:7px 3px 2px;color:#c8dfeb}#scale{color:var(--ice)}#hint{position:fixed;bottom:calc(var(--edge) + 4px);left:50%;transform:translateX(-50%);padding:9px 14px;white-space:nowrap;background:#081728e8;border-radius:6px;font-size:12px;color:#e1eaf3;pointer-events:none}#hint b{color:var(--ice);font-weight:600}#hint span{margin:0 10px;color:#89a2b6}#loading{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);padding:15px 22px;width:max-content;max-width:85%;line-height:1.6}#tools{flex-direction:column}#tools i{width:22px;height:1px;border:0;border-top:1px solid var(--line)}#pan,#orbit{display:flex;gap:7px;align-items:center;padding:0 10px}#mode{align-self:flex-end}#nav{align-items:flex-end}
+      @media(max-width:1040px){#hint{display:none}}@media(max-width:700px){header,footer{left:10px;right:10px}header{top:max(10px,env(safe-area-inset-top));flex-wrap:wrap;gap:5px}footer{bottom:max(10px,env(safe-area-inset-bottom))}aside{width:106px}#coords{font-size:10px;padding:5px 0 0}#mode{flex-direction:column}#mode button{width:100%}#mode svg{margin:0}h1{font-size:15px;gap:6px}h1 svg{width:22px}select{width:122px}button{font-size:12px;min-height:38px;padding:0 11px}#nav{gap:5px}#styles{margin-left:auto}#title{width:100%;justify-content:space-between}#title select{margin-left:auto}}@media(max-height:480px){aside{width:106px}#coords{font-size:10px}#tools{flex-direction:row}#tools i{width:1px;height:21px;border-left:1px solid var(--line)}#mode{flex-direction:row}#nav{flex-direction:column}#hint{display:none}}
+      #dusk,#lighting{padding:0 12px;min-height:44px}
+      #lighting:disabled{background:#0a1828;color:#8aa0b2;cursor:default}
+      @media(max-width:1180px){#hint{display:none}}
+      header{flex-wrap:wrap}header section{margin-left:auto}
+      @media(max-width:600px){header section{width:100%;gap:5px;flex-wrap:wrap}#styles{order:-1;width:100%;justify-content:space-between}#styles button{padding:0 3px;flex:1}#lighting{margin-left:auto}#lighting,#dusk{padding:0 10px;min-height:34px}}
+      @media(max-width:395px){#styles button{font-size:11px}h1 svg{display:none}}
+      #district{width:136px;color:var(--ice)}
+      @media(max-width:760px){#title h1{display:none}#title{flex:1}#title select{flex:1;min-width:0}#title button{white-space:nowrap}header{flex-wrap:wrap}}
+      @media(max-width:420px){#title select{font-size:12px;padding:0 3px}#title button{padding:0 6px}}
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="city"
+      aria-label="Explore Mega-Primus in 3D. Use arrow keys to pan, Q and E to turn, W and S to tilt, plus and minus to zoom and Home to see the entire city."
+    ></canvas>
+    <header>
+      <div class="bar" id="title">
+        <h1>
+          <svg viewBox="0 0 28 26" aria-hidden="true">
+            <path fill="#8fdfe9" d="M0 25V11h7v14zm9 0V5h2V2h2V0h2v2h2v3h2v20zm12 0V14h7v11z" />
+            <path stroke="#1f465f" stroke-width="3" stroke-dasharray="2 2" d="M3 13v12m10-18v18m11-9v9" />
+            <path fill="#ffc46e" d="M19 12V7h2V4h2v8z" /></svg
+          >Mega-Primus
+        </h1>
+        <select id="district" aria-label="City map">
+          <option value="1">Novice</option>
+          <option value="2">Easy</option>
+          <option value="3">Medium</option>
+          <option value="4">Hard</option>
+          <option value="5">Superhuman</option>
+        </select>
+        <select id="go" aria-label="Jump to a landmark">
+          <option value="" disabled selected>Jump to…</option>
+          <option value="center">Downtown</option>
+          <option value="3">Fortress</option>
+          <option value="18">Courtyard homes</option>
+          <option value="38">Corner offices</option>
+          <option value="50">Copper domes</option>
+          <option value="52">Pipe works</option>
+          <option value="53">Red bays</option>
+          <option value="62">Green halls</option>
+          <option value="57">Twin stacks</option>
+          <option value="ramp">Road ramp</option>
+          <option value="park">Sculpture garden</option>
+          <option value="tubes">People tubes</option>
+          <option value="transfer">Transfer tower</option>
+          <option value="lift">Tube lift</option>
+          <option value="vents">Wall vent</option>
+          <option value="20">Cross tower</option>
+          <option value="25">Raised homes</option>
+          <option value="37">Golden dome</option>
+          <option value="2">Blue roofs</option>
+          <option value="9">Glass tower</option>
+          <option value="1">Senate</option>
+          <option value="44">Spaceport</option>
+          <option value="terminal">Terminal sign</option>
+          <option value="30">Twin galleries</option>
+          <option value="35">Gold spire</option>
+          <option value="4">Outer blocks</option>
+        </select>
+        <button id="all" title="Fit the entire city (Home)">Full city</button>
+      </div>
+      <section>
+        <button
+          class="bar"
+          id="lighting"
+          aria-pressed="true"
+          title="Shared lighting and shadows in Upscaled and Filled modes"
+        >
+          Lighting
+        </button>
+        <button class="bar" id="dusk" aria-pressed="false" title="Toggle the evening palette">Dusk</button>
+        <div class="bar" id="styles" role="group" aria-label="Surface rendering">
+          <button
+            id="upscale"
+            aria-pressed="true"
+            title="Estimate intermediate pixels along sprite edges. Press F to compare with Filled."
+          >
+            Upscaled</button
+          ><button aria-pressed="false" title="Reconstructed surfaces with original sampling (F)">
+            Filled</button
+          ><button class="source" aria-pressed="false" title="Previous projection. Gray shows gaps.">Projection</button
+          ><button class="source" aria-pressed="false" title="Original occupancy without color">Voxels</button
+          ><button aria-pressed="false" title="Reconstructed geometry without textures">Mesh</button>
+        </div>
+      </section>
+    </header>
+    <footer>
+      <aside>
+        <canvas
+          width="400"
+          height="400"
+          id="map"
+          aria-label="City map. Click or drag to move the camera."
+        ></canvas>
+        <div id="coords"><span id="xy"></span><span id="scale"></span></div>
+      </aside>
+      <section id="nav">
+        <div class="bar" id="mode">
+          <button aria-pressed="true" id="pan" title="Drag to move">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 12h18M12 3v18M6 9l-3 3 3 3m12-6 3 3-3 3M9 6l3-3 3 3m-6 12 3 3 3-3" /></svg
+            >Pan</button
+          ><button id="orbit" aria-pressed="false" title="Drag to rotate and tilt">
+            <svg viewBox="0 0 24 24">
+              <path d="M5 8a9 5 0 1 1-2 4M3 5v5h5" />
+              <circle cx="12" cy="12" r="2" /></svg
+            >Orbit
+          </button>
+        </div>
+        <div class="bar" id="tools">
+          <button class="icon" id="reset" aria-label="Reset angle" title="Reset angle (R)">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2l6 18-6-4-6 4z" fill="#90e6f5" />
+              <path d="M12 3v13l6 4z" fill="#386e83" stroke="none" />
+            </svg></button
+          ><i></i
+          ><button class="icon" id="left" aria-label="Rotate left" title="Rotate left (Q)">
+            <svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6" /></svg></button
+          ><button id="right" class="icon" aria-label="Rotate right" title="Rotate right (E)">
+            <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6" /></svg></button
+          ><i></i
+          ><button id="plus" class="icon" aria-label="Zoom in" title="Zoom in (+)">
+            <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg></button
+          ><button id="minus" class="icon" aria-label="Zoom out" title="Zoom out (−)">
+            <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
+          </button>
+        </div>
+      </section>
+    </footer>
+    <div id="hint">
+      <b>Drag</b> to pan<span>/</span><b>Right-drag</b> to orbit &amp; tilt<span>/</span><b>Scroll</b> to
+      zoom<span>/</span><b>Double-click</b> to focus<span>/</span><b>F</b> to compare
+    </div>
+    <div id="loading" role="status">Building Mega-Primus…</div>
+    <script>
+      const $=id=>document.getElementById(id), city=$('city'), map=$('map');
+      const gl=city.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'high-performance'});
+      const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+      async function start(number=1){
+       if(!gl)throw Error('This view needs WebGL 2. Enable hardware acceleration or try another browser.');
+       /*private*/
+       /*geometry*/
+       /*lighting*/
+       /*landmarks*/
+       /*renderer*/
+       /*camera*/
+      }
+      const district=$('district'),url=new URL(location.href),choice=url.searchParams.get('map');
+      district.value=/^[1-5]$/.test(choice)?choice:'1';
+      const label=district.selectedOptions[0].textContent;
+      $('loading').textContent=`Building Mega-Primus · ${label}…`;
+      document.title=`Mega-Primus · ${label}`;
+      // A navigation releases the old map's WebGL buffers before allocating the next city.
+      district.onchange=()=>{url.searchParams.set('map',district.value);url.hash='';location.assign(url)};
+      start(+district.value).catch(e=>{$('loading').hidden=false;$('loading').textContent=e.message;console.error(e)});
+    </script>
+  </body>
+</html>
