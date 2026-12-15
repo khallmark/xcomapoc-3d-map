@@ -239,15 +239,17 @@ const vegetation=new Set();
  }
  const groups=new Map(),shapes=new Map();
  for(let p=0;p<layout.length;p++){
-  const t=layout[p];if(!t||replaced.has(p))continue;
+  const t=layout[p];
+  // The street mesh replaces the road, but its lamp is a separate placement.
+  if(t>=14&&t<=51&&pixel(t,t%2?6:56,13)===185){
+   if(!shapes.has(t))shapes.set(t,lamp(t));
+   install(shapes.get(t),p,false);continue;
+  }
+  if(!t||replaced.has(p))continue;
   if(t===13||t===177||t===211){
    if(!shapes.has(t))shapes.set(t,t===211?scaffold():shaft(t));
    if(t===211&&occupied(layout[p-10000],15*1024))floor(p);
    install(shapes.get(t),p);continue;
-  }
-  if(t>=14&&t<=51&&pixel(t,t%2?6:56,13)===185){
-   if(!shapes.has(t))shapes.set(t,lamp(t));
-   install(shapes.get(t),p,false);continue;
   }
   if(t<94||t>109)continue;
   const park=t<98,above=layout[p+10000],limit=above?15:26;

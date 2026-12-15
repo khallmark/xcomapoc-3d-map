@@ -416,8 +416,8 @@ function twinPlant(rows){
  const view=composite(rows.map(row=>[0,1,2,3,length-3,length-2,length-1].flatMap(j=>
   [...row.slice(3*j,3*j+3),0,0,0,0])),7);
  // The lower sprites contain rubble under intact roofs. Fill the unused
- // right margin of this composite with grain from four clean materials.
- const {image,w}=sheets.at(-1);
+ // right margin of this composite with grain from clean materials.
+ const {image,w,x:ox,y:oy}=sheets.at(-1);
  let seed=694;
  function swatch(index,t,accept){
   const samples=art.subarray(t*3185,(t+1)*3185).filter(accept);
@@ -427,26 +427,34 @@ function twinPlant(rows){
   }
  }
  swatch(0,697,c=>c>=177&&c<=181);
- swatch(1,672,c=>c>=21&&c<=26);
  swatch(2,662,c=>c===146||c===147);
  swatch(3,679,c=>c>=23&&c<=27);
+ // Preserve the three visible cap outlines without baking in shadows.
+ const metal=23,red=178,cyan=224;
+ function flattenCap(left,top,right,bottom){
+  for(let v=top;v<bottom;v++)for(let u=left;u<right;u++){
+   const i=v*w+u;
+   image[i]=image[i]>=224&&image[i]<=229?cyan:metal;
+  }
+ }
+ flattenCap(156,90,180,107);
+ flattenCap(156,124,180,141);
+ flattenCap(189,109,215,117);
+ // At roof height the exposed fin's back corner projects to (202,109).
+ const linkX=2,halfWidth=12,roofZ=44,nearEdge=16.8,farEdge=21;
+ const lo=-8-reach+farEdge,hi=-8+reach-nearEdge;
  for(const s of [1,-1]){
-  const origin=s*reach-8;
+  const origin=s*reach-8,inner=s>0?-nearEdge:-farEdge;
   const pt=(x,y,z)=>[s*x,origin+s*y,z];
   const roof=(x,y,z)=>view(127+s*(x-y+origin),176.5+s*(x+y-origin)/2-z);
-  const red=(x,y)=>view(390+s*(x-y+origin)*.88,26+s*(x+y-origin)*.44);
-  const metal=(x,y)=>view(374+s*(x-y+origin)*.88,110+s*(x+y-origin)*.44);
   const wall=(x,y,z)=>view(370-s*(y-origin),210+s*(y-origin)/2-z);
   const end=(x,y,z)=>view(340+Math.abs(x),277+Math.abs(x)*.5-z);
-  // The wing extends farther toward the link on the side with fins.
-  const finWall=23;
   for(const side of [-1,1]){
    const at=(x,y,z)=>pt(side*x,y,z);
-   const inner=side<0?-finWall:-17;
-   quad(at(47,inner,0),at(47,22,0),at(47,22,44),at(47,inner,44),wall,side>0?1:1.14);
-   quad(at(0,inner,0),at(47,inner,0),at(47,inner,44),at(0,inner,44),end);
+   quad(at(47,inner,0),at(47,22,0),at(47,22,roofZ),at(47,inner,roofZ),wall,side>0?1:1.14);
+   quad(at(0,inner,0),at(47,inner,0),at(47,inner,roofZ),at(0,inner,roofZ),end);
    quad(at(0,22,0),at(47,22,0),at(47,22,44),at(0,22,44),147);
-   quad(at(0,inner,44),at(47,inner,44),at(47,0,44),at(0,0,44),metal);
+   quad(at(0,inner,roofZ),at(47,inner,roofZ),at(47,0,roofZ),at(0,0,roofZ),metal);
    quad(at(0,0,44),at(47,0,44),at(47,22,44),at(0,22,44),red);
    for(const [a,b,c] of [[-10,-9,86],[-9,-8,20],[-8,-7,87]])
     quad(at(47.1,a,0),at(47.1,b,0),at(47.1,b,44),at(47.1,a,44),c);
@@ -455,6 +463,44 @@ function twinPlant(rows){
    quad(at(36,22.2,42),at(47,22.2,42),at(47,22.2,44),at(36,22.2,44),31);
    quad(at(36,20,44.1),at(47,20,44.1),at(47,22,44.1),at(36,22,44.1),32);
    quad(at(39,20,44.2),at(44,20,44.2),at(44,22,44.2),at(39,22,44.2),30);
+   // Mirror the unobstructed bank below the rim to avoid projecting wall shadows.
+   const fin=(x,y,z)=>{
+    const depth=s*(origin-y)+inner,across=Math.abs(x-linkX)-halfWidth;
+    return view(202+across-depth,153+(across+depth)/2-z);
+   };
+   const cap=side<0&&s>0?cyan:(x,y,z)=>{
+    x+=side*s*.2;y-=s*.2;
+    if(side<0)return fin(x,y,z);
+    y+=s*(41-reach);
+    return view(160+x-y,160+(x+y)/2-z);
+   };
+   const corner=(x,y,z)=>[linkX+side*s*(halfWidth+x),origin+s*(inner-y),z];
+   // All three tips project to the same depth in the original view.
+   const depths=[0,3.25,7.875,12];
+   for(let row=0;row<3;row++){
+    const y=depths[row],endY=depths[row+1],x=15.625-endY,nextX=row===2?0:15.625-depths[row+2];
+    quad(corner(0,y,roofZ),corner(x,y,roofZ),corner(x,endY,roofZ),corner(0,endY,roofZ),cap);
+    for(const alongX of [false,true]){
+     const a=z=>corner(x,endY,z),b=z=>alongX?corner(nextX,endY,z):corner(x,y,z);
+     const light=alongX?(s>0?.86:1):(s*side>0?.83:.97);
+     quad(a(0),b(0),b(3),a(3),147,light);
+     const rim=side>0&&s>0&&!alongX,top=rim?roofZ-1:roofZ;
+     // Preserve the exposed foot. Keep each upright inside its four sprite columns.
+     const exposed=side<0&&s<0,base=exposed?14:3;
+     if(exposed)quad(a(3),b(3),b(base),a(base),fin,light);
+     const panel=(x,y,z)=>{
+      const uv=fin(x,y,z);
+      if(exposed&&z===base)return uv;
+      const left=ox+206-8*row+(alongX?0:4);
+      uv[0]=clamp(uv[0],left+.5,left+3.5);
+      uv[1]=clamp(uv[1],oy+118.5,oy+154.5);
+      if(row===2&&alongX&&z===base)uv[0]=Math.max(uv[0],left+2.5);
+      return uv;
+     };
+     quad(a(base),b(base),b(top),a(top),panel,light);
+     if(rim)quad(a(top),b(top),b(roofZ),a(roofZ),cap,light);
+    }
+   }
   }
   // Invert the classic projection at the foot of the curved facade. Each knot
   // gives the composite column and the bottom and top edges of the glazing.
@@ -480,46 +526,37 @@ function twinPlant(rows){
   // Flared mouths are elliptical in plan: their projected rims tilt in
   // the sprite despite lying in a horizontal plane.
   const profile=[[44,1.18],[48,1],[55,.87],[62,.87],[68,.97],[70,1],[70,.88],[65,.83],[47,.75]];
+  const stackY=(lo+hi)/2+s*reach;
   for(let i=0;i<32;i++){
-   const ring=(j,r,z)=>pt(11*r*Math.cos(j*Math.PI/16),17*r*Math.sin(j*Math.PI/16),z);
+   const ring=(j,r,z)=>[linkX+s*11*r*Math.cos(j*Math.PI/16),stackY+s*17*r*Math.sin(j*Math.PI/16),z];
    const a=(i+.5)*Math.PI/16;
    const skin=[87,147,244,110,244,87,86,145,85,86,87,244,87,87,146,87][i>>1];
-   const ledge=(j,r)=>pt(11*r*Math.cos(j*Math.PI/16),Math.max(-17,17*r*Math.sin(j*Math.PI/16)),44.08);
+   const ledge=(j,r)=>{
+    const p=ring(j,r,44.08);
+    p[1]=s>0?Math.max(hi,p[1]):Math.min(lo,p[1]);
+    return p;
+   };
    quad(ledge(i,1),ledge(i+1,1),ledge(i+1,1.34),ledge(i,1.34),146,.8);
    for(let j=1;j<profile.length;j++){
     const [z,r]=profile[j-1],[Z,R]=profile[j];
     const color=j===6?195:j===5?145:j===7?87:j===8?244:skin;
     quad(ring(i,r,z),ring(i+1,r,z),ring(i+1,R,Z),ring(i,R,Z),color,1+.12*Math.sin(a));
    }
-   quad(pt(0,0,47),ring(i,.75,47),ring(i+1,.75,47),pt(0,0,47),244);
-  }
-  // Six touching square posts form a single stepped crown, three abreast.
-  const fin=(x,y,z)=>view(209-s*(x-y+origin),135.5-s*(x+y-origin)/2-z);
-  for(let row=0;row<3;row++)for(let i=0;i<3-row;i++){
-   const x=-s*(18+4*i),y=origin-s*(finWall+2+4*(2-i-row));
-   frustum(x,y,2,0,x,y,2,6,147);
-   frustum(x,y,2,6,x,y,2,45.75,fin,fin);
+   quad([linkX,stackY,47],ring(i,.75,47),ring(i+1,.75,47),[linkX,stackY,47],244);
   }
  }
- const lo=-8-reach,hi=-8+reach;
  for(const sign of [-1,1]){
-  const x=16*sign;
-  quad([x,lo,0],[x,hi,0],[x,hi,42],[x,lo,42],147);
-  quad([0,lo,42],[0,hi,42],[x,hi,42],[x,lo,42],(a,b)=>view(370+a-32*(b+8)/reach,114+a/2+16*(b+8)/reach),.85);
-  for(const dx of [6,14]){
-   const a=dx*sign,b=a+sign*1.5;
-   quad([a,lo+17,42.2],[a,hi-17,42.2],[b,hi-17,42.2],[b,lo+17,42.2],22);
+  const x=linkX+halfWidth*sign;
+  quad([x,lo,0],[x,hi,0],[x,hi,roofZ],[x,lo,roofZ],147);
+  quad([linkX,lo,roofZ],[linkX,hi,roofZ],[x,hi,roofZ],[x,lo,roofZ],metal,.85);
+  for(const dx of [6,10]){
+   const a=linkX+dx*sign,b=a+sign*1.5;
+   quad([a,lo,44.2],[a,hi,44.2],[b,hi,44.2],[b,lo,44.2],22);
   }
-  // The cyan inset wraps over the edge of the link, not the whole side wall.
-  const inset=(a,b,z)=>view(168+sign*(a-b-8),156+sign*(a+b+8)/2-z);
-  const corner=(a,b,z)=>[sign*a,sign*(b+8)-8,z];
-  const edge=corner(16.1,16.1,42.4),far=corner(16.1,3.1,42.4);
-  quad(corner(12.4,12.4,42.4),edge,far,corner(12.4,-.6,42.4),inset);
-  quad(edge,far,corner(16.1,3.1,31),edge,inset);
  }
  for(let i=0;i<16;i++){
-  const pipe=(j,y)=>[5*Math.cos(j*Math.PI/8),y,47+5*Math.sin(j*Math.PI/8)];
-  quad(pipe(i,lo+12),pipe(i,hi-12),pipe(i+1,hi-12),pipe(i+1,lo+12),[244,87,86,145,85,86,87,244][i%8]);
+  const pipe=(j,y)=>[linkX+5*Math.cos(j*Math.PI/8),y,47+5*Math.sin(j*Math.PI/8)];
+  quad(pipe(i,lo-5.4),pipe(i,hi+5.4),pipe(i+1,hi+5.4),pipe(i+1,lo-5.4),[244,87,86,145,85,86,87,244][i%8]);
  }
  return shape;
 }

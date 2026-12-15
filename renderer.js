@@ -19,7 +19,7 @@ uniform int style;
 uniform bool detail;
 out vec3 world;
 out vec2 uv;
-flat out vec3 tile;
+flat out vec4 tile;
 vec4 project(vec3 point){
  if(casting)return vec4(lightSpace(point)*2.-1.,1.);
  vec3 p=point-center;
@@ -29,7 +29,7 @@ vec4 project(vec3 point){
 }
 void main(){
  if(detail){
-  world=cell.xyz;uv=rect.xy;tile=vec3(cell.w,-2.,rect.z);
+  world=cell.xyz;uv=rect.xy;tile=vec4(cell.w,-2.,rect.zw);
   gl_Position=project(world);return;
  }
  int dir=int(cell.w)&7;
@@ -47,7 +47,8 @@ void main(){
  if(dir==1)local.x=plane;
  if(dir==3)local.y=plane;
  uv=vec2(32.+local.x-local.y,16.+(local.x+local.y)*.5-local.z);
- tile=vec3(rect.z,mod(rect.w,1024.),float(dir));
+ float id=mod(rect.w,1024.);
+ tile=vec4(rect.z,id,float(dir),dir==4&&id>=941.&&id<=946.?2.:1.);
 }`;
 const fs=`#version 300 es
 precision highp float;
@@ -58,7 +59,7 @@ uniform vec4 angle;
 uniform bool lighting,dusk;
 in vec3 world;
 in vec2 uv;
-flat in vec3 tile;
+flat in vec4 tile;
 uniform int style;
 uniform bool upscale,unpainted;
 uniform sampler2D atlas,shadows;
@@ -98,13 +99,6 @@ vec4 surfaceSample(vec2 coord,vec2 size){
  // Curved glass blends along the palette row, never into neighboring sprites.
  if(coord.y>size.y-1.)return textureLod(atlas,coord/size,0.);
  vec2 dx=dFdx(coord),dy=dFdy(coord);
- // Straight street sprites cut through a dash at the tile boundary. Repeat
- // the interior run, keeping the unwrapped gradients for mip selection.
- if(tile.z==4.&&(tile.y==14.||tile.y==15.)){
-  bool alongX=tile.y==14.;
-  float s=mod(alongX?world.x:world.y,32.)-16.;
-  coord-=vec2(alongX?8.:-8.,4.)*round(s/8.);
- }
  if(!upscale)return textureGrad(atlas,coord/size,dx/size,dy/size);
  float footprint=sqrt(max(dot(dx,dx),dot(dy,dy)));
  // Fade into the existing mip chain before a screen pixel covers a whole texel.
@@ -113,13 +107,36 @@ vec4 surfaceSample(vec2 coord,vec2 size){
  if(footprint<1.)filtered.rgb=mix(reconstruct(coord),filtered.rgb,smoothstep(.4,1.,footprint));
  return filtered;
 }
-vec3 lightSurface(vec3 paint){
- // The camera basis is left-handed. This order faces the viewer even on
- // two-sided panels, independently of the model's triangle winding.
- vec3 n=normalize(cross(dFdy(world),dFdx(world)));
+// Compare heights before filtering to avoid stair steps along cast shadows.
+vec4 shadowWeights(float f){
+ vec4 d=vec4(-1.,0.,1.,2.)-f;
+ vec4 w=1.-.25*d*d;
+ w*=w;
+ return w/dot(w,vec4(1.));
+}
+float shadowCoverage(float receiver){
+ ivec2 size=textureSize(shadows,0);
+ vec2 p=world.xy-.5;
+ ivec2 base=ivec2(floor(p))-1;
+ ivec4 cols=clamp(base.x+ivec4(0,1,2,3),0,size.x-1);
+ vec4 wx=shadowWeights(fract(p.x)),wy=shadowWeights(fract(p.y));
+ float coverage=0.;
+ for(int y=0;y<4;y++){
+  int row=clamp(base.y+y,0,size.y-1);
+  vec4 ceiling=255.*vec4(texelFetch(shadows,ivec2(cols.x,row),0).r,
+                         texelFetch(shadows,ivec2(cols.y,row),0).r,
+                         texelFetch(shadows,ivec2(cols.z,row),0).r,
+                         texelFetch(shadows,ivec2(cols.w,row),0).r);
+  coverage+=wy[y]*dot(wx,smoothstep(1.,3.,ceiling-receiver));
+ }
+ return coverage;
+}
+vec3 lightSurface(vec3 paint,vec3 n,float receiver){
  vec3 eye=normalize(vec3(angle.xy*angle.w,angle.z));
  vec3 sun=normalize(toSun);
- float visible=texture(sunDepth,lightSpace(world));
+ vec3 p=lightSpace(vec3(world.xy,receiver));
+ float visible=.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
+                    textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)));
  float direct=max(0.,dot(n,sun))*visible;
 
  // The palette already contains local contrast. Replace the old light
@@ -152,12 +169,11 @@ void main(){
  if(casting)return;
  int dir=int(tile.z);
  float light=dir==4?1.:dir==0?.68:dir==1?.92:dir==2?.87:.74;
- float h=texture(shadows,world.xy/3200.).r*255.;
- float sun=1.-.26*smoothstep(1.,3.,h-world.z);
- vec3 clay=vec3(.78,.87,.96)*light*sun;
- vec3 rgb=clay;
+ // The camera basis is left-handed. This order faces the viewer even on
+ // two-sided panels, independently of the model's triangle winding.
+ vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
+ vec3 rgb;
  if(unpainted){
-  vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
   rgb=vec3(.78,.87,.96)*(.7+.32*dot(normal,normalize(vec3(-.7,.45,1.))));
  }else if(style==0){
   vec2 size=vec2(textureSize(atlas,0));
@@ -167,14 +183,27 @@ void main(){
   // diagnostic projection, roads and every structure on top untouched.
   if(tile.y>=169.&&tile.y<=174.)
    sampleColor.rgb=mix(dusk?vec3(.16,.16,.22):vec3(.24,.30,.29),sampleColor.rgb,.09);
-  if(lighting)rgb=lightSurface(sampleColor.rgb);
+  // Paved lots receive shadows at the sidewalk height in both lighting modes.
+  bool paving=tile.w==2.;
+  float receiver=world.z+(paving?2.:0.);
+  if(lighting)rgb=lightSurface(sampleColor.rgb,normal,receiver);
   else{
-   rgb=sampleColor.rgb*(tile.y==-2.?tile.x:sun*(.56+.46*light));
+   float brightness=tile.y==-2.?tile.x:paving?1.:.56+.46*light;
+   if(tile.w>0.){
+    // Cancel the skyline's top-face bias on the vertical trim and piers.
+    bool wall=tile.y==-2.&&abs(normal.z)<.01;
+    brightness*=1.-.26*shadowCoverage(receiver-(wall?2.:0.));
+   }
+   rgb=sampleColor.rgb*brightness;
    if(sampleColor.r>.88&&sampleColor.g>.88&&sampleColor.b<.74)rgb=sampleColor.rgb;
   }
- }else if(style==1){
-  vec4 old=texelFetch(atlas,ivec2(lookup(tile.x)),0);
-  if(old.a>.5)rgb=old.rgb;
+ }else{
+  float h=texture(shadows,world.xy/3200.).r*255.;
+  rgb=vec3(.78,.87,.96)*light*(1.-.26*smoothstep(1.,3.,h-world.z));
+  if(style==1){
+   vec4 old=texelFetch(atlas,ivec2(lookup(tile.x)),0);
+   if(old.a>.5)rgb=old.rgb;
+  }
  }
  color=vec4(rgb,1.);
 }`;

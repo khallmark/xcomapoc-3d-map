@@ -28,13 +28,14 @@ function sheet(image,w,h){
 }
 const stack=(...tiles)=>composite(tiles.map(t=>[t]));
 const turnXY=(x,y,k)=>[[x,y],[-y,x],[-x,-y],[y,-x]][k];
-function model(){
+function model({shadows=false}={}){
  const vertices=[];
- function quad(a,b,c,d,paint,light=1){
-  const flat=typeof paint==='number';
-  for(const p of [a,b,c,a,c,d]){
-   const [u,v]=flat?[paint+.5,atlasHeight-.5]:paint(...p);
-   vertices.push(...p,light,u,v,+flat,0);
+ function quad(a,b,c,d,paint,light=1,receiver=+shadows){
+  const flat=typeof paint==='number',corners=[a,b,c,d];
+  for(const i of [0,1,2,0,2,3]){
+   const p=corners[i];
+   const [u,v]=flat?[paint+.5,atlasHeight-.5]:Array.isArray(paint)?paint[i]:paint(...p);
+   vertices.push(...p,light,u,v,+flat,receiver);
   }
  }
  function frustum(x,y,w,z,X,Y,W,Z,sides,cap){
@@ -236,21 +237,23 @@ for(const lot of lots)roof(...lot);
 function tilePaint(t){
  return (x,y,z)=>[80*(t%32)+40+x-y,64*(t>>5)+40+(x+y)/2-z];
 }
-// The bridge sprites include an isometric side view. Keep that strip off the
-// asphalt: use the matching street artwork and build the girder in world Z.
-function girder(shape,a,b,depth,start=0,end=8){
- const [x,y,z]=a,[X,Y,Z]=b;
- const point=(u,h)=>[x+(X-x)*u,y+(Y-y)*u,z+(Z-z)*u-h];
- const strip=(l,r,top,bottom,color)=>shape.quad(point(l,top),point(r,top),point(r,bottom),point(l,bottom),color);
- strip(0,1,0,.5,79);strip(0,1,depth-.4,depth,85);
- // Clip the repeating ribs to each chord so they keep the same spacing
- // on the short inside arc and the longer outside arc.
- for(let i=Math.floor(start);i<end;i++){
-  const u=f=>clamp((i+f-start)/(end-start),0,1);
-  for(const [l,r,color] of [[0,.22,78],[.22,.36,85],[.36,1,83]]){
-   if(u(l)<u(r))strip(u(l),u(r),.5,depth-.4,color);
-  }
+// Unskew the four-pixel rib in sprite 52. Pad vertically against grass bleed
+// and repeat horizontally through the longest edge (11 ribs on an outer turn).
+const deckDepth=2;
+function girderPaint(){
+ const w=11*16+16,h=32,trim=new Uint8Array(w*h);
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+  const u=4+(((i-8)>>2)&3),v=u+7+clamp((j-8)>>2,0,3);
+  trim[j*w+i]=art[52*3185+65*v+u];
  }
+ const sample=sheet(trim,w,h);
+ return (rib,v)=>sample(8+16*rib,8+16*v);
+}
+const underside=([x,y,z])=>[x,y,z-deckDepth];
+function girder(shape,a,b,start=0,end=8){
+ shape.quad(a,b,underside(b),underside(a),[
+  trim(start,0),trim(end,0),trim(end,1),trim(start,1)
+ ]);
 }
 // Re-ink the markings in road coordinates, with padding for mip filtering.
 // Sample the repeating, unmarked part of sprite 14 for the asphalt grain.
@@ -271,97 +274,146 @@ const road=pavement(8,22,(s,w)=>{
  if(Math.abs(w)>=10.25)return 26;
  if(Math.abs(w)<1&&dash(s))return 139;
 });
-// The three-way crossing has a short incoming stripe and a dotted give-way line.
-const tee=pavement(32,32,(s,w)=>{
- const d=Math.abs(s-16);
- if(Math.abs(w)<1&&dash(s))return 139;
- if(w>-15&&w<-12&&d<1)return 139;
- if(Math.abs(w+10)<.75&&d<10&&Math.abs((s+2)%4-2)<1)return 139;
- if(w>10.25||w<-10.25&&d>10.25){
-  if(Math.abs(w)<11||w<0&&d<11)return 26;
-  return 22;
+// One road-space texture per junction, rotated to match the open streets.
+// The older district uses the weathered asphalt and ochre paint of sprite 178.
+function streetPaint(kind,worn=false){
+ const stripe=worn?73:139;
+ function sidewalk(s,d){
+  if(d<11)return worn?87:26;
+  const joint=Math.min(16-d,Math.abs(s-8*Math.round(s/8)));
+  if(joint<.375)return worn?195:24;
+  if(d<11.5||joint<.75)return worn?85:21;
+  if(!worn)return 22;
+  const x=Math.floor(s+2)%24,y=24+Math.floor(d-11)%5;
+  return art[178*3185+65*(16+Math.floor((x+y)/2))+32+x-y];
  }
-});
+ function lane(s,w){
+  if(Math.abs(w)>=10.25)return sidewalk(s,Math.abs(w));
+  if(Math.abs(w)<1&&dash(s))return stripe;
+ }
+ function entry(x,y){
+  if(x<1&&y>12&&y<15)return stripe;
+  if(Math.abs(y-10)<.75&&x<10&&Math.abs(x-4*Math.round(x/4))<1)return stripe;
+ }
+ return pavement(32,32,(s,w)=>{
+  const x=Math.abs(s-16),y=Math.abs(w);
+  let color;
+  if(kind==='straight'||kind==='tee'&&w>=0){
+   color=lane(s,w);
+  }else{
+   // Round the curb where two sidewalks meet, without narrowing the exits.
+   const d=13-Math.hypot(Math.max(0,13-x),Math.max(0,13-y));
+   if(d>=10.25)color=sidewalk(Math.max(x,y),d);
+   else if(kind==='cross')color=entry(x,y)||entry(y,x);
+   else color=entry(x,y)||(y<1&&dash(s)?stripe:0);
+  }
+  if(color||!worn)return color;
+  const u=Math.floor(s+8)%24,v=6+Math.floor(y)%4;
+  return art[178*3185+65*(16+Math.floor((u+v)/2))+32+u-v];
+ });
+}
+const straight=streetPaint('straight'),oldStraight=streetPaint('straight',true);
+const tee=streetPaint('tee'),crossing=streetPaint('cross');
+const oldTee=streetPaint('tee',true);
+const trim=girderPaint();
 function bridge(t){
- const shape=model(),bend=t===39,bank=t===52,ramp=bank||t===54||t===55;
+ const shape=model({shadows:true}),bend=t===39,bank=t===52,ramp=bank||t===54||t===55;
  const vertical=t===32||t===34||t===55;
  function point(s,w){
   if(bend){
    const a=(s+16)*Math.PI/64;
    return [(16+w)*Math.cos(a)-16,(16+w)*Math.sin(a)-16,2];
   }
-  return [...(vertical?[w,s]:[s,w]),ramp?10-s/2:2];
+  // Ease the free spans into each flat road over six units. The banked
+  // ramps follow the adjacent hillside, which has a constant grade.
+  let z=2;
+  if(bank)z=10-s/2;
+  else if(ramp){
+   const d=16-Math.abs(s);
+   const rise=(d<6?d*d/12:d-3)*16/26;
+   z=s<0?18-rise:2+rise;
+  }
+  return [...(vertical?[w,s]:[s,w]),z];
  }
  // The earth continues under the deck, two units below the pavement.
  if(bank){
   shape.quad([-16,-16,16],[16,-16,0],[16,16,0],[-16,16,16],tilePaint(60));
-  // Unskew the original 32×4 girder: each column starts one row lower.
-  // Enlarge texels before filtering and pad the edges to keep grass out.
-  const trim=new Uint8Array(144*32);
-  for(let j=0;j<32;j++)for(let i=0;i<144;i++){
-   const u=4+clamp((i-8)>>2,0,31),v=u+7+clamp((j-8)>>2,0,3);
-   trim[j*144+i]=art[t*3185+65*v+u];
-  }
-  const sample=sheet(trim,144,32);
-  const side=(x,y,z)=>sample(8+4*(x+16),8+8*(10-x/2-z));
-  for(const w of [-11,11])shape.quad([-16,w,16],[16,w,0],point(16,w),point(-16,w),side);
  }
  // A radius-16 quarter turn fits three repeats rather than four.
- const depth=4,steps=bend?24:4;
+ const steps=bend?24:ramp&&!bank?32:4;
  for(let i=0;i<steps;i++){
   const s=32*i/steps-16,S=32*(i+1)/steps-16;
   for(const [l,r] of bend?[[-11,-2],[-2,2],[2,11]]:[[-11,11]]){
    shape.quad(point(s,l),point(S,l),point(S,r),point(s,r),(x,y)=>{
-    const u=bend?48*Math.atan2(y+16,x+16)/Math.PI-8*Math.floor(i/8):(vertical?y:x)-s;
-    const w=bend?Math.hypot(x+16,y+16)-16:vertical?x:y;
-    return road(u,w);
+    if(!bend)return vertical?straight(16-y,x):straight(16+x,y);
+    return road(48*Math.atan2(y+16,x+16)/Math.PI-8*Math.floor(i/8),Math.hypot(x+16,y+16)-16);
    });
   }
-  if(bank)continue;
-  const top=[point(s,-11),point(S,-11),point(S,11),point(s,11)];
-  shape.quad(...top.map(([x,y,z])=>[x,y,z-depth]),86);
+  if(!bank){
+   const top=[point(s,-11),point(S,-11),point(S,11),point(s,11)];
+   shape.quad(...top.map(underside),86);
+  }
   for(const w of [-11,11]){
    const ribs=bend?Math.round((16+w)*Math.PI/8):8;
-   girder(shape,point(s,w),point(S,w),depth,ribs*i/steps,ribs*(i+1)/steps);
+   girder(shape,point(s,w),point(S,w),ribs*i/steps,ribs*(i+1)/steps);
   }
  }
  return shape;
 }
-// The approach slabs widen into sidewalks. Their source sprites also contain
-// projected supports, including the four piers under the downtown crossing.
-function approach(t){
- const shape=model();
- if(t>=43&&t<=47){
-  const paint=t===47?tilePaint(30):(x,y)=>{
-   const [s,w]=turnXY(x,y,t-43);
-   return tee(s+16,w);
-  };
-  shape.quad([-16,-16,2],[16,-16,2],[16,16,2],[-16,16,2],paint);
+// Sweep the same strip as a straight street. The centerline follows the
+// bridge radius, while the sidewalk fans out to four slabs per square edge.
+function streetBend(shape,paint){
+ const arc=(i,r)=>[r*Math.cos(i*Math.PI/48)-16,r*Math.sin(i*Math.PI/48)-16,2];
+ const edge=i=>i<=12?[16,32*i/12-16,2]:[16-32*(i-12)/12,16,2];
+ for(let i=0;i<24;i++){
+  const j=i+1;
+  shape.quad(arc(i,0),arc(i,5),arc(j,5),arc(j,0),[
+   paint(4,-16),paint(i/3,-11),paint(j/3,-11),paint(4,-16)
+  ]);
+  for(const [r,R] of [[5,14],[14,18],[18,27]]){
+   shape.quad(arc(i,r),arc(i,R),arc(j,R),arc(j,r),[
+    paint(i,r-16),paint(i,R-16),paint(j,R-16),paint(j,r-16)
+   ]);
+  }
+  const u=(i%12)*8/3,v=u+8/3;
+  shape.quad(arc(i,27),edge(i),edge(j),arc(j,27),[
+   paint(u,11),paint(u,16),paint(v,16),paint(v,11)
+  ]);
+ }
+}
+function street(t){
+ const shape=model({shadows:true}),worn=t>=178,approach=t===19||t>=43&&!worn;
+ // The worn and raised junctions follow the same ordering as tiles 22–30.
+ const id=worn?t-164:t>=43&&t<=47?t-17:t;
+ let paint=worn?oldStraight:straight,k=0;
+ if(id>=22&&id<=25){
+  streetBend(shape,paint);
+  k=[0,2,1,3][id-22];
  }else{
-  // Ease back to the street sprite's one-unit offset across the approach.
-  // Only remap the lane stripe, leaving the sidewalk edges in place.
-  const vertical=t%2,paint=tilePaint(14+vertical);
-  const point=(s,w)=>vertical?[w,s,2]:[s,w,2];
-  for(const [l,r] of [[-16,-4],[4,16]])shape.quad(point(-16,l),point(16,l),point(16,r),point(-16,r),paint);
-  for(let s=-16;s<16;s+=8){
-   shape.quad(point(s,-4),point(s+8,-4),point(s+8,4),point(s,4),(x,y)=>{
-    const along=vertical?y:x,across=vertical?x:y;
-    const offset=t===19?1:(16+(t<50?-along:along))/32;
-    return road(along-s,across-offset);
-   });
-  }
+  const turn=id>=26&&id<=29?id-26:id%2;
+  if(id>=26&&id<=29)paint=worn?oldTee:tee;
+  if(id===30)paint=crossing;
+  shape.quad([-16,-16,2],[16,-16,2],[16,16,2],[-16,16,2],(x,y)=>{
+   const [s,w]=turnXY(x,y,turn);
+   return paint(s+16,w);
+  });
  }
- for(let k=0;k<4;k++)girder(shape,[...turnXY(-16,-16,k),2],[...turnXY(16,-16,k),2],2);
+ for(let i=0;i<4;i++){
+  const a=[...turnXY(-16,-16,i),2],b=[...turnXY(16,-16,i),2];
+  if(approach)girder(shape,a,b);
+  else shape.quad(a,b,underside(b),underside(a),worn?87:26);
+ }
  if(t===19)for(const x of [-12,12])for(const y of [-9,9]){
-  shape.frustum(x,y,1.8,2,x,y,1.8,14,[84,85,81,79]);
+  shape.frustum(x,y,1.8,2,x,y,1.8,18-deckDepth,[84,85,81,79]);
  }
- return shape;
+ return [shape,k];
 }
-// The uphill tunnel view is edge-on. Rotate its downhill counterpart instead.
+// Continue the street's dash phase and slab seams down to the tunnel.
 function ramp(t){
- const shape=model(),paint=tilePaint(t);
+ const shape=model({shadows:true});
  const point=(s,w,z)=>t===938?[w,s,z]:[s,w,z];
- shape.quad(point(-16,-16,18),point(16,-16,2),point(16,16,2),point(-16,16,18),(x,y,z)=>paint(x,y,z-2));
+ shape.quad(point(-16,-16,18),point(16,-16,2),point(16,16,2),point(-16,16,18),
+            (x,y)=>t===938?straight(y+16,x):straight(x+16,y));
  for(const w of [-16,16])shape.quad(point(-16,w,0),point(16,w,0),point(16,w,2),point(-16,w,18),26);
  return shape;
 }
@@ -370,7 +422,7 @@ for(const t of [31,32,34,39,54,55])smooth.set(t,[bridge(t)]);
 smooth.set(40,[smooth.get(39)[0],2]);smooth.set(41,[smooth.get(39)[0],1]);
 const narrowDecks=new Set(smooth.keys());
 smooth.set(52,[bridge(52)]);
-for(const t of [19,43,44,45,46,47,48,49,50,51])smooth.set(t,[approach(t)]);
+for(const t of ids)if(t>=14&&t<=30||t>=43&&t<=51||t>=178&&t<=193)smooth.set(t,street(t));
 for(const t of [937,938])smooth.set(t,[ramp(t)]);
 smooth.set(939,[smooth.get(938)[0],2]);
 smooth.set(940,[smooth.get(937)[0],2]);

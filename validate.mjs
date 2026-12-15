@@ -9,7 +9,7 @@ for(let number=2;number<=5;number++){
  console.log({number,lots:n,triangles:detailData.length/24});
 }
 const scene=await load(1);
-const {lots,grainSheet,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,
+const {lots,grainSheet,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
  patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
  tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs}=scene;
 const texture=paint(),pix=new Uint32Array(texture.buffer);
@@ -27,8 +27,16 @@ if(detailHeight(1456,1936)<155)throw Error('tower missing');
 for(const {x,y} of raised)if(detailHeight(x,y)!==136)throw Error('cap missing');
 // Sample between voxel centers and across both joins. The gallery corner
 // must follow the same arc as the straight section beside it.
+for(const f of [s=>detailHeight(1680+s,1872),s=>detailHeight(1584,1904+s)]){
+ if(f(-16)!==34||f(0)!==26||f(16)!==18)throw Error('ramp endpoints');
+ let prev=0;
+ for(let i=-16;i<=16;i++){
+  const grade=f(i)-f(i+1);
+  if(grade<0||grade>.65||Math.abs(grade-prev)>.11||Math.abs(f(i)+f(-i)-52)>.001)throw Error('ramp kink '+[i,grade,prev]);
+  prev=grade;
+ }
+}
 for(const s of [-16,-12.5,-3.25,0,6.5,15.75,16]){
- if(detailHeight(1680+s,1872)!==26-s/2||detailHeight(1584,1904+s)!==26-s/2)throw Error('bridge discontinuity');
  if(detailHeight(1936,304+s)!==10+s/2)throw Error('uphill tunnel discontinuity');
  for(const [x,y] of [[1296,2544],[656,528]])for(const side of [-1,1]){
   const deck=detailHeight(x+s,y+10.9*side);
@@ -38,7 +46,7 @@ for(const s of [-16,-12.5,-3.25,0,6.5,15.75,16]){
 }
 // Cast oblique rays at two heights on each side. An upright wall intersects
 // at the same lateral offset even where the road descends or turns.
-for(const drop of [.25,3.75]){
+for(const drop of [.25,1.75]){
  for(const sign of [-1,1]){
   const z=26-drop,slope=sign/2,offset=sign*11-slope*z;
   if(Math.abs(detailHeight(1680,1872+offset,0,slope)-z)>.001||
@@ -47,6 +55,72 @@ for(const drop of [.25,3.75]){
  const z=34-drop,d=(27-z)/Math.SQRT2;
  if(Math.abs(detailHeight(1600-d,1888-d,-Math.SQRT1_2,-Math.SQRT1_2)-z)>.001)throw Error('tilted bend');
 }
+const types=[19,31,32,34,39,40,41,43,44,45,46,47,48,49,50,51,52,54,55];
+let panels=0,roads=0;
+for(const [p,instance] of modules){
+ const t=layout[p];if(!types.includes(t))continue;
+ const {first,n,z}=instance;
+ const bend=t>=39&&t<=41,approach=t===19||t>=43&&t<=51;
+ let count=0,repeat=0,max=-Infinity;
+ for(let i=first*8;i<(first+n)*8;i+=48){
+  const v=detailData.subarray(i,i+48);
+  for(let j=0;j<48;j+=8)if(v[j+7]!==1||v[j+3]<=0)throw Error('missing road shadow or face light '+[t,p,i+j]);
+  max=Math.max(max,v[2],v[10],v[18],v[42]);
+  if(v[4]<trim(0,0)[0]||v[4]>=trim(11,0)[0]||v[5]!==trim(0,0)[1])continue;
+  if(v[0]!==v[40]||v[1]!==v[41]||Math.abs(v[2]-v[42]-2)>.00001||v[8]!==v[16]||v[9]!==v[17]||Math.abs(v[10]-v[18]-2)>.00001)throw Error('bad girder '+p);
+  count++;repeat+=(v[12]-v[4])/16;
+ }
+ if(count!==(bend?48:approach?4:t===54||t===55?64:8)||Math.abs(repeat-(bend?13:approach?32:16))>.001)throw Error('trim coverage '+[t,p,count,repeat]);
+ if(t===19&&max!==z+16)throw Error('pier detached');
+ panels+=count;roads++;
+}
+console.log({panels,roads});
+// The lamp is an overlay, so casting down must still hit both it and the street.
+for(const t of [14,15]){
+ const {x,y,z}=modules.get(layout.indexOf(t));
+ if(Math.abs(detailHeight(x+(t===14?11:-14),y+(t===14?-14:11))-z-15.6)>.01||
+    detailHeight(x,y)!==z+2)throw Error('missing lamp or road '+t);
+}
+function roadColor(item,x,y){
+ const v=detailData;
+ for(let i=8*item.first;i<8*(item.first+item.n);i+=24){
+  const bx=v[i+8]-v[i],by=v[i+9]-v[i+1],cx=v[i+16]-v[i],cy=v[i+17]-v[i+1];
+  const det=bx*cy-by*cx;if(!det)continue;
+  const dx=x+item.x-v[i],dy=y+item.y-v[i+1];
+  const b=(dx*cy-dy*cx)/det,c=(dy*bx-dx*by)/det;
+  if(b<-.00001||c<-.00001||b+c>1.00001)continue;
+  const interp=k=>Math.floor(v[i+k]*(1-b-c)+b*v[i+8+k]+c*v[i+16+k]);
+  const p=4*(interp(4)+atlasWidth*interp(5));
+  return colors.findIndex((s,j)=>!(j%3)&&s===texture[p]&&colors[j+1]===texture[p+1]&&colors[j+2]===texture[p+2])/3;
+ }
+ throw Error('road hole '+[x,y,item.x,item.y]);
+}
+// Expected exits in CITYMAP.DAT order, independent of the painted rotation.
+const streetPorts=['EW','NS','EW','NS','EW','NS','EW','NS','NW','ES','NE','SW','NEW','NSW','ESW','NES','NESW'];
+let streets=0,exits=0;
+for(const [p,item] of modules){
+ const t=layout[p];
+ if(!(t>=14&&t<=30||t>=43&&t<=51||t>=178&&t<=193||t>=937&&t<=940))continue;
+ const worn=t>=178&&t<=193,stripe=worn?73:139;
+ const directions=t>=937?['EW','NS','NS','EW'][t-937]:worn?streetPorts[t-178]:
+                  t>=43?['NEW','NSW','ESW','NES','NESW','EW','NS','EW','NS'][t-43]:streetPorts[t-14];
+ for(let k=0;k<4;k++){
+  const connected=directions.includes('NESW'[k]);
+  const at=(w,s=14)=>roadColor(item,...turnXY(w,-s,k));
+  for(const w of [-.5,.5])if((at(w)===stripe)!==connected)throw Error('stripe '+[t,k,w,connected,at(w)]);
+  if(!connected)continue;
+  for(const sign of [-1,1]){
+   if(at(sign*1.5)===stripe)throw Error('wide dash '+[t,k]);
+   if(at(sign*10.6,15.75)!==(worn?87:26))throw Error('missing curb '+[t,k,sign,at(sign*10.6,15.75)]);
+   if(!worn&&at(sign*13,15)!==22)throw Error('sidewalk '+[t,k,sign,at(sign*13,15)]);
+   if((t===14||t===15||t===178||t===179)&&at(sign*15.875,12)!==(worn?195:24))throw Error('open sidewalk slab '+[t,k,sign]);
+  }
+  exits++;
+ }
+ streets++;
+}
+console.log({streets,exits});
+if(streets!==1138||exits!==2413)throw Error('missing street connections');
 for(const r of [0,4,13.5,22,28,30]){
  const straight=detailHeight(1900,1984+r),corner=detailHeight(1920+r*.6,1984+r*.8);
  if(Math.abs(straight-corner)>.1||Math.abs(straight-(50+14*Math.sqrt(1-(r/32)**2)))>.1)throw Error('broken gallery arc');
@@ -58,12 +132,14 @@ for(const [x,y] of [[2161,1675],[1361,971]]){
 const plant=modules.get(layout.indexOf(694));
 if(!plant||[...modules.values()].filter(i=>i===plant).length!==60)throw Error('incomplete plant');
 for(const sign of [-1,1]){
- const y=456+sign*41;
- const picks=[[2608,y,63],[2618.5,y,86],[2608,y+sign*32,72],[2608,456,68]];
- for(const i of [0,1,2]){
-  const x=2608-sign*(18+4*i),row=456+sign*(8+4*i);
-  picks.push([x,456+sign*18.01,60],[x,456+sign*17.99,61.75],
-             [2608-sign*15.99,row,58],[2608-sign*16.01,row,61.75]);
+ const y=458.1+sign*41;
+ const picks=[[2610,y,63],[2620.5,y,86],[2599.5,y,86],[2608,456+sign*73,72],[2610,458.1,68]];
+ for(const side of [-1,1])for(const i of [0,1,2]){
+  const x=2610+side*(14+4*i),row=458.1+sign*(12+4*i);
+  picks.push([x,458.1+sign*22.11,60],[x,458.1+sign*22.09,60],
+             [2610+side*11.99,row,60],[2610+side*12.01,row,60],[x,row,60]);
+  // The next step out must see the street below the plant's base at z=16.
+  if(detailHeight(x,row-sign*4)>=16)throw Error('plant fin extends past step '+[x,row]);
  }
  for(const [px,py,expected] of picks)if(Math.abs(detailHeight(px,py)-expected)>.01)throw Error('plant pick '+[px,py,detailHeight(px,py),expected]);
 }

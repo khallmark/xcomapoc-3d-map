@@ -30,7 +30,9 @@ function exteriors({rectangles:r,model,instances}){
      if(dir===3)b=1+(rear>>10)%32;
      return [80*(id%32)+40+a-b,64*(id>>5)+24+(a+b)/2-c];
     }
-    shape.quad(at(u,v),at(u+w,v),at(u+w,v+h),at(u,v+h),paint,[.68,.92,.87,.74,1][dir]);
+    // Keep the paved lot's shadow receiver offset without exporting tile IDs.
+    const paving=dir===4&&id>=941&&id<=946;
+    shape.quad(at(u,v),at(u+w,v),at(u+w,v+h),at(u,v+h),paint,[.68,.92,.87,.74,1][dir],paving?2:0);
    }
    shapes.set(key,shape);
   }
@@ -93,7 +95,7 @@ function bake(scene){
     for(const j of [0,8,16,40]){
      const p=i+j;
      mesh.push(...v.slice(p,p+3).map(a=>Math.round(a*128)),Math.round(v[p+3]*1024),
-               u+(j===8||j===16?w:0),t+(j>=16?h:0),v[p+6]);
+               u+(j===8||j===16?w:0),t+(j>=16?h:0),v[p+6]|(v[p+7]<<1));
     }
    }
    if(mesh.some(a=>!Number.isInteger(a)||Math.abs(a)>32767))throw Error('Invalid vertex');

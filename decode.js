@@ -19,7 +19,8 @@ function decodeScene(buffer){
    const k=i+j;
    vertices[p++]=data[k]/128;vertices[p++]=data[k+1]/128;vertices[p++]=data[k+2]/128;
    vertices[p++]=data[k+3]/1024;vertices[p++]=data[k+4];vertices[p++]=data[k+5];
-   vertices[p++]=data[k+6];p++;
+   // The low bit selects flat paint. The upper bits select the shadow receiver.
+   vertices[p++]=data[k+6]&1;vertices[p++]=data[k+6]>>1;
   }
   shapes.push({vertices});
  }
