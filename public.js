@@ -14,6 +14,7 @@ function paint(shift=colors){
  return rgba;
 }
 // All public surfaces are triangles, including streets and terrain.
+const sharedShapes=true;
 const height=new Uint8Array(3200*3200),chunks=[],rectangles=new Uint16Array();
 const turnXY=(x,y,k)=>[[x,y],[-y,x],[-x,-y],[y,-x]][k];
 const pickSurface=(bx,by,dx,dy,hit)=>hit;
