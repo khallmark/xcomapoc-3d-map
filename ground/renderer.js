@@ -1,5 +1,7 @@
 // City explorer's light projection, fitted to the current tactical map.
 // Tactical z steps project to twice the height of a horizontal texel.
+import {effects, sceneFx} from './effects.js';
+
 const lighting = `
 uniform vec4 angle;
 uniform vec3 center;
@@ -172,22 +174,24 @@ vec3 lightSurface(vec3 paint) {
     float lamp=smoothstep(.83,.97,min(paint.r,paint.g))*(1.-smoothstep(.72,.87,paint.b));
     return mix(rgb,paint,lamp);
 }
+${sceneFx}
 void main() {
     vec2 coord=uv*(float(textureSize(atlas,0).x)/2048.);
     vec4 pixel=texelFetch(atlas,ivec2(coord),0);
     if ((classic || decal || cutout!=0) && pixel.a<.5) discard;
     if (classic) { color=pixel; return; }
-    if (mesh) { color=vec4(lightSurface(vec3(.65,.72,.78)),1.); return; }
+    if (mesh) { color=vec4(fxSurface(lightSurface(vec3(.65,.72,.78)),vec3(.65,.72,.78)),1.); return; }
     if (finish>0) {
         float detail=1.-smoothstep(.2,1.,length(fwidth(world)));
-        color=vec4(lightSurface(material(pixel.rgb,detail)),1.);
+        vec3 paint=material(pixel.rgb,detail);
+        color=vec4(fxSurface(lightSurface(paint),paint),1.);
         return;
     }
     vec2 dx=dFdx(coord), dy=dFdy(coord);
     float footprint=sqrt(max(dot(dx,dx),dot(dy,dy)));
     vec3 rgb=textureLod(atlas,coord/vec2(textureSize(atlas,0)),log2(max(.001,footprint))).rgb;
     if (footprint<1.) rgb=mix(reconstruct(coord),rgb,smoothstep(.4,1.,footprint));
-    color=vec4(lightSurface(rgb),1.);
+    color=vec4(fxSurface(lightSurface(rgb),rgb),1.);
 }`;
 
 export function renderer(canvas) {
@@ -206,7 +210,8 @@ export function renderer(canvas) {
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
         const uniforms = {program};
-        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh']) {
+        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh',
+                             'fxLight','fxTint','fxLights','fxScorch','fxBurn','fxScorches']) {
             uniforms[name] = gl.getUniformLocation(program, name);
         }
         return uniforms;
@@ -250,12 +255,24 @@ export function renderer(canvas) {
                       gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels);
         gl.generateMipmap(gl.TEXTURE_2D);
     }
-    let map, shadowKey;
+    const fx = effects(gl);
+    let map, shadowKey, hidden = 0;
     function setMap(scene) {
         map = scene;
         shadowKey = null;
+        hidden = 0;
         if (map.classic) upload(sprites, map.classic);
         upload(instances, map.instances);
+    }
+    // Destroyed parts move past the cutaway, so every pass skips them. Removal
+    // sets grow in time order, so their size identifies the whole set.
+    function hide(removed) {
+        if (!map || removed.size === hidden) return;
+        const data = map.instances.slice();
+        for (const i of removed) data[i*4+2] = 65535;
+        upload(instances, data);
+        hidden = removed.size;
+        shadowKey = null;
     }
     function setView(pass, level, solo, walls) {
         gl.uniform3f(pass.center, map.size[0]*12, map.size[1]*12, map.size[2]*10);
@@ -274,7 +291,7 @@ export function renderer(canvas) {
     // A cutaway removes shadow casters too. Orbiting and sliding Compare
     // only move the observer, so both can reuse the same light-space depth.
     function castShadows(level, solo, walls) {
-        const key = `${level}:${solo}:${walls}`;
+        const key = `${level}:${solo}:${walls}:${hidden}`;
         if (shadowKey === key) return;
         gl.useProgram(caster.program);
         setView(caster, level, solo, walls);
@@ -330,8 +347,15 @@ export function renderer(canvas) {
             gl.enableVertexAttribArray(3);
             gl.bindBuffer(gl.ARRAY_BUFFER, instances);
             castShadows(level, solo, walls);
+            fx.scene(uniforms, camera.fx);
             drawParts(uniforms, level, solo);
+            if (camera.fx) {
+                fx.draw(camera.fx, {angle: [Math.cos(yaw), Math.sin(yaw), Math.sin(pitch), Math.cos(pitch)],
+                    scale: [2*zoom/w, 2*zoom/h], pan: [2*x/w, -2*y/h], viewport: [w, h],
+                    center: [map.size[0]*12, map.size[1]*12, map.size[2]*10]});
+                gl.useProgram(uniforms.program);
+            }
         }
     }
-    return {setAtlas, setMap, draw};
+    return {setAtlas, setMap, hide, draw};
 }

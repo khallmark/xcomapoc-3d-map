@@ -1,5 +1,6 @@
 import {decode} from './decode.js?v=2';
 import {renderer} from './renderer.js';
+import {stage, sample} from './battle.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -7,14 +8,27 @@ const tileset = $('tileset'), layout = $('layout'), divider = $('divider');
 const iso = {yaw: Math.PI/4, pitch: Math.PI/6};
 const camera = {...iso, mode: 'model', walls: true, solo: false, split: .5};
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-let gpu, catalog, model, pack, map, request, frame, fitZoom;
+let gpu, catalog, model, pack, map, request, frame, fitZoom, atlas;
+// Firefight state: a baked timeline, its clock, and the playback anchor.
+const fight = {timeline: null, time: 0, playing: false, start: 0, seed: 7};
 const [initialSet, initialLayout, initialFloor] = location.hash.slice(1).split('/');
 
 function draw() {
     if (!map || frame) return;
     frame = requestAnimationFrame(() => {
         frame = null;
-        gpu.draw(camera);
+        if (fight.timeline) {
+            const cut = [camera.solo ? (camera.level-1)*20-1 : -1e9, camera.level*20+6];
+            camera.fx = sample(fight.timeline, fight.time, cut);
+            gpu.hide(camera.fx.removed);
+        } else camera.fx = null;
+        // Blasts shake the view a few pixels; the stored camera never moves.
+        const shake = camera.fx?.shake ?? 0, t = fight.time*90;
+        gpu.draw(shake ? {...camera, x: camera.x+shake*6*Math.sin(t*1.7), y: camera.y+shake*5*Math.cos(t*2.3)} : camera);
+        if (fight.timeline) {
+            $('clock').value = fight.time;
+            $('clockText').textContent = `${fight.time.toFixed(1)} s`;
+        }
         $('zoom').value = `${Math.round(camera.zoom / fitZoom * 100)}%`;
     });
 }
@@ -76,6 +90,7 @@ function showLayout(level) {
     const view = pack.views[layout.selectedIndex];
     map = model ? model.scene(pack, view.key) : view;
     gpu.setMap(map);
+    clearFight();
     const [w,h,d] = map.size;
     $('dimensions').textContent = `${view.label} · ${w} × ${h} × ${d} tiles`;
     $('levels').replaceChildren();
@@ -118,7 +133,8 @@ async function load(choice,level) {
             next.set = set;
             next.views = model.choices(next);
             gpu.setAtlas(model.prepare(next, catalog.palette));
-        } else gpu.setAtlas(next);
+            atlas = null;
+        } else { gpu.setAtlas(next); atlas = next.atlas; }
         pack = next;
         $('name').textContent = set.title;
         document.title = `${set.title} · Ground missions`;
@@ -157,6 +173,70 @@ function orbit(delta, pitch = camera.pitch) {
     camera.pitch = pitch;
     draw();
 }
+function clearFight() {
+    fight.timeline = null;
+    fight.playing = false;
+    fight.time = 0;
+    $('fire').textContent = 'Fire';
+    $('clock').disabled = $('replay').disabled = $('intact').disabled = true;
+    $('clockText').textContent = '';
+}
+// Bake once per map, floor and seed; every frame after that is a lookup.
+function arm() {
+    if (fight.timeline) return;
+    fight.timeline = stage(map, {seed: fight.seed, level: camera.level, atlas});
+    $('clock').max = fight.timeline.duration;
+    $('clock').disabled = $('replay').disabled = $('intact').disabled = false;
+}
+function tick(now) {
+    if (!fight.playing) return;
+    fight.time = Math.min(fight.timeline.duration, (now - fight.start)/1000);
+    if (fight.time >= fight.timeline.duration) play(false);
+    draw();
+    requestAnimationFrame(tick);
+}
+function play(on) {
+    if (on) arm();
+    fight.playing = on;
+    fight.start = performance.now() - fight.time*1000;
+    $('fire').textContent = on ? 'Pause' : fight.time ? 'Resume' : 'Fire';
+    if (on) requestAnimationFrame(tick);
+}
+function seek(time) {
+    arm();
+    fight.time = Math.max(0, Math.min(fight.timeline.duration, time));
+    fight.start = performance.now() - fight.time*1000;
+    draw();
+}
+$('fire').onclick = () => {
+    if (fight.timeline && fight.time >= fight.timeline.duration) fight.time = 0;
+    play(!fight.playing);
+};
+$('replay').onclick = () => { seek(0); play(true); };
+$('intact').onclick = () => { play(false); seek(0); $('fire').textContent = 'Fire'; };
+$('clock').oninput = () => { play(false); seek(Number($('clock').value)); };
+$('seed').onchange = () => {
+    fight.seed = Number($('seed').value) || 1;
+    clearFight();
+    draw();
+};
+// Reproducible captures: groundFx.load(seed, floor) then groundFx.seek(seconds).
+window.groundFx = {
+    seek: time => { play(false); seek(time); },
+    load: (seed = 7, level = camera.level) => { fight.seed = seed; $('seed').value = seed; floor(level); clearFight(); arm(); draw(); return fight.timeline; },
+    get timeline() { return fight.timeline; },
+    camera,
+    // Fixed reference camera: centre a world point at a zoom relative to fit.
+    focus(point, scale = 3, yaw = iso.yaw, pitch = iso.pitch) {
+        const v = [(point[0]-map.size[0]*12)*Math.SQRT2, (point[1]-map.size[1]*12)*Math.SQRT2, (point[2]-map.size[2]*10)*2.30940108];
+        const depth = v[0]*Math.cos(yaw)+v[1]*Math.sin(yaw);
+        const sx = v[0]*Math.sin(yaw)-v[1]*Math.cos(yaw), sy = v[2]*Math.cos(pitch)-depth*Math.sin(pitch);
+        Object.assign(camera, {yaw, pitch, zoom: fitZoom*scale});
+        camera.x = -sx*camera.zoom;
+        camera.y = sy*camera.zoom;
+        draw();
+    }
+};
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 tileset.onchange = () => load();
@@ -173,8 +253,8 @@ $('turnRight').onclick = () => orbit(Math.PI/4);
 new ResizeObserver(() => fit()).observe(canvas);
 window.onkeydown = e => {
     if (e.key==='Escape') $('city')?.click();
-    if (e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey || !map) return;
-    const id = {q:'turnLeft',e:'turnRight',r:'reset',t:'top',w:'walls',i:'solo','+':'plus','=':'plus','-':'minus'}[e.key.toLowerCase()];
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey || !map) return;
+    const id = {q:'turnLeft',e:'turnRight',r:'reset',t:'top',w:'walls',i:'solo',f:'fire',b:'replay','+':'plus','=':'plus','-':'minus'}[e.key.toLowerCase()];
     if (id) $(id).click();
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();

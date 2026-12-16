@@ -147,7 +147,7 @@ const sectors=sets.reduce((n,s)=>n+s.count,0);
 if(sets.length!==48||sectors!==446||plans!==63)throw Error('Incomplete ground catalog');
 console.log(`Ground (${full ? 'full' : 'reduced'}): ${sets.length} tilesets, ${sectors} sectors, ${plans} layouts`);
 files.set('ground/catalog.json',JSON.stringify({sets,full:!!full}));
-for(const file of ['viewer.js','renderer.js','decode.js','style.css'])files.set('ground/'+file,source('ground/'+file));
+for(const file of ['viewer.js','renderer.js','decode.js','battle.js','effects.js','arms.js','style.css'])files.set('ground/'+file,source('ground/'+file));
 const groundPage=source('ground/index.html')
  .replace('<!-- city link -->','<a href="../" id="city" title="Return to city (Esc)"><span class="long">‹ Mega-Primus</span><span class="short">‹ City</span></a>'+(roster?'<a href="../characters/" id="roster">Characters</a>':''))
  .replace('<div>OpenApoc<strong>', '<div><strong>');
