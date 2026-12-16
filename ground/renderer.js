@@ -3,12 +3,46 @@
 const lighting = `
 uniform vec4 angle;
 uniform vec3 center;
-uniform bool casting, glazing;
+uniform bool casting, glazing, overhead;
 const vec3 sun=vec3(-.72,.46,1.);
 vec3 lightSpace(vec3 world) {
     vec3 p=world-center;
     vec2 extent=center.xy+center.z*abs(sun.xy)+4.;
     return .5+.5*vec3((p.xy-p.z*sun.xy)/extent,-p.z/(center.z+1.));
+}
+// Straight down from the sky. The nearest surface in each texel is the
+// roof that shelters everything below it, whatever floor the camera cuts.
+vec3 skySpace(vec3 world) {
+    vec3 p=world-center;
+    return .5+.5*vec3(p.xy/(center.xy+4.),-p.z/(center.z+1.));
+}
+float skyHeight(float depth) {
+    return center.z+(1.-2.*depth)*(center.z+1.);
+}`;
+
+// Shared by the surface, composite and rain passes so that puddles,
+// ripples and splashes agree on where water collects.
+const weatherNoise = `
+float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
+}
+float puddles(vec2 xy) {
+    return smoothstep(.5,.63,.65*noise(xy*.043)+.35*noise(xy*.17+3.1));
+}
+vec2 octEncode(vec3 n) {
+    n/=abs(n.x)+abs(n.y)+abs(n.z);
+    vec2 e=n.z>=0. ? n.xy : (1.-abs(n.yx))*vec2(n.x>=0. ? 1. : -1.,n.y>=0. ? 1. : -1.);
+    return e*.5+.5;
+}
+vec3 octDecode(vec2 e) {
+    e=e*2.-1.;
+    vec3 n=vec3(e,1.-abs(e.x)-abs(e.y));
+    float t=max(-n.z,0.);
+    n.xy+=vec2(n.x>=0. ? -t : t,n.y>=0. ? -t : t);
+    return normalize(n);
 }`;
 
 const projection = `
@@ -19,7 +53,7 @@ out vec2 fieldUV;
 out vec3 world;
 vec4 project(vec3 p) {
     world=p;
-    if (casting) return vec4(2.*lightSpace(p)-1.,1.);
+    if (casting) return vec4(2.*(overhead ? skySpace(p) : lightSpace(p))-1.,1.);
     vec3 v = (p-center) * vec3(1.41421356,1.41421356,2.30940108);
     float depth = dot(v.xy,angle.xy);
     vec2 screen = vec2(dot(v.xy,vec2(angle.y,-angle.x)), v.z*angle.w-depth*angle.z);
@@ -79,7 +113,7 @@ void main() {
     }
     normal=surface;
     if (glazing && !curtain && dot(normal,vec3(angle.xy*angle.w,angle.z))<0.) normal=-normal;
-    if (dot(normal,casting ? sun*vec3(1.,1.,1.633) : vec3(angle.xy*angle.w,angle.z))<=0.) {
+    if (!overhead && dot(normal,casting ? sun*vec3(1.,1.,1.633) : vec3(angle.xy*angle.w,angle.z))<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
     }
@@ -239,10 +273,20 @@ uniform highp sampler2DShadow sunDepth;
 uniform bool classic, decal, mesh;
 uniform vec4 source;
 ${window.relief}
+${weatherNoise}
 vec3 shadingNormal;
 uniform vec2 liftColor;
 uniform float phase;
-out vec4 color;
+// Dynamic lighting rig, chosen per setting: 0 city, 1 underground base,
+// 2 alien dimension, 3 crashed craft in the city.
+uniform highp sampler2D skyDepth;
+uniform bool relit;
+uniform int profile, passView;
+uniform vec3 skyLight, roomLight, keyLight;
+uniform float night, wet, glow;
+float exposure, reflectivity, emission;
+layout(location=0) out vec4 color;
+layout(location=1) out vec4 info;
 // City explorer renderer.js: use the lower-contrast diagonal when enlarging
 // pixel art. Reweight RGB triples together to preserve the palette's hues.
 vec3 reconstruct(vec2 coord) {
@@ -287,8 +331,21 @@ vec3 material(vec3 base, float detail) {
     float band=sin(v*.9+normal.x*2.-normal.y+u*.13);
     return base*(1.+detail*(.04*grain+.1*band)) + vec3(.07,.09,.12)*detail*smoothstep(.83,1.,band);
 }
+// Mean of four depth tests against the overhead map, taken a little way
+// out along the normal so a wall samples the open ground in front of it.
+float skyExposure(vec3 n) {
+    vec3 s=skySpace(world+n*3.+vec3(0.,0.,1.5));
+    vec2 texel=1./vec2(textureSize(skyDepth,0));
+    float open=0.;
+    for (int i=0;i<4;i++) {
+        vec2 o=(vec2(i&1,i>>1)-.5)*texel;
+        open+=step(s.z,texture(skyDepth,s.xy+o).r+.0015);
+    }
+    return open*.25;
+}
 vec3 lightSurface(vec3 paint) {
-    if(source.w>0. && finish==0 && !glazing){
+    vec3 albedo=paint;
+    if(relit && finish==0 && !glazing){
         vec4 m=texture(materials,uv/vec2(2048.,float(textureSize(atlas,0).y)*2048./float(textureSize(atlas,0).x)));
         shadingNormal=mappedNormal(normal,world,uv,(m.rg-.502)*1.25);
         paint*=mix(1.,m.b*1.992,.6);
@@ -300,11 +357,35 @@ vec3 lightSurface(vec3 paint) {
     vec3 eye=vec3(angle.xy*angle.w,angle.z);
     float direct=max(0.,dot(shadingNormal,key))*visible;
     vec3 ambient=vec3(.71,.76,.84)+.055*shadingNormal.z;
-    vec3 rgb=paint*(ambient+vec3(.36,.29,.19)*direct);
+    vec3 keyColor=vec3(.36,.29,.19);
+    float glass=smoothstep(.16,.44,paint.b-paint.r)*smoothstep(.25,.6,paint.b);
+    float sheen=0.;
+    if (relit && !glazing) {
+        // Underground and alien interiors never see rain. Everywhere else
+        // the overhead map decides between room light and the night sky.
+        exposure=profile==1 ? 0. : skyExposure(normal);
+        ambient=mix(roomLight,skyLight,exposure)+.05*shadingNormal.z;
+        keyColor=keyLight;
+        float level=smoothstep(.6,.92,shadingNormal.z);
+        float pool=puddles(world.xy)*level;
+        // Organic alien floors glisten without rain.
+        float soak=profile==2 ? .55*level*(.35+.65*pool) : wet*exposure*(1.-glass);
+        paint*=1.-soak*(.16+.32*pool);
+        sheen=soak*(.25+.75*pool);
+        reflectivity=wet*exposure*pool*(1.-glass)*.82+(profile==2 ? .42*pool*level : 0.);
+        if (passView==1) return paint;
+        if (passView==2) return shadingNormal*.5+.5;
+        if (passView==3) return mix(vec3(.85,.46,.16),vec3(.32,.7,1.),exposure)*(.35+.65*dot(albedo,vec3(.3,.59,.11)));
+        if (passView==4) return vec3(sheen,reflectivity,soak);
+    }
+    vec3 rgb=paint*(ambient+keyColor*direct);
+    if (sheen>0.) {
+        float fresnel=pow(1.-clamp(dot(shadingNormal,eye),0.,1.),4.);
+        rgb+=mix(roomLight,skyLight,exposure)*sheen*(.05+.35*fresnel)+keyColor*sheen*pow(max(0.,dot(shadingNormal,normalize(key+eye))),60.)*visible*2.;
+    }
 
     // Use the city palette cues conservatively: rooms also have blue paint
     // and wooden furniture, and their sprites already contain highlights.
-    float glass=smoothstep(.16,.44,paint.b-paint.r)*smoothstep(.25,.6,paint.b);
     float brass=smoothstep(.25,.58,paint.r-paint.b)*smoothstep(.07,.31,paint.g-paint.b);
     float chroma=max(abs(paint.b-paint.r),abs(paint.b-paint.g));
     float steel=(1.-smoothstep(.12,.25,chroma))*smoothstep(.28,.64,paint.b);
@@ -314,6 +395,21 @@ vec3 lightSurface(vec3 paint) {
     reflection+=(steel*vec3(.86,.92,1.)+brass*vec3(1.,.79,.39))*(.22*shine+.065*rim);
     rgb+=(1.-rgb)*reflection;
     float lamp=smoothstep(.83,.97,min(paint.r,paint.g))*(1.-smoothstep(.72,.87,paint.b));
+    if (relit && !glazing) {
+        // Night windows: glazing on an outside wall shows the lit room behind it.
+        float upright=1.-smoothstep(.2,.5,abs(normal.z));
+        float pane=glass*upright*exposure*night;
+        vec3 roomGlow=mix(vec3(1.,.63,.27),vec3(.78,.9,1.),step(.5,fract(sin(dot(floor(world/vec3(24.,24.,20.)),vec3(12.9,78.2,37.7)))*437.6)));
+        rgb=mix(rgb,roomGlow*(.55+.45*paint.b),pane*.72*glow);
+        // Saturated cells on alien tissue and craft hulls glow and pulse
+        // in the composite pass.
+        float hi=max(paint.r,max(paint.g,paint.b)), lo=min(paint.r,min(paint.g,paint.b));
+        float vivid=smoothstep(.3,.55,hi-lo)*smoothstep(.5,.85,hi);
+        emission=profile>=2 ? vivid*(profile==2 ? 1. : .7) : 0.;
+        emission=max(emission,lamp*night);
+        rgb=mix(rgb,paint*(1.+.5*glow*night),lamp);
+        return mix(rgb,paint*(1.+.4*glow),emission*glow*(profile>=2 ? .55 : 0.));
+    }
     return mix(rgb,paint,lamp);
 }
 // Let the sprite supply the patina, not a second fixed reflection. The
@@ -438,8 +534,16 @@ void shade() {
 }
 void main(){
     shadingNormal=normal;
+    exposure=reflectivity=emission=0.;
+    info=vec4(0.);
     shade();
-    if(source.w>0. && !glazing && !classic){
+    if (classic) return;
+    // Normal, sky exposure and puddle reflectivity for the composite.
+    info=vec4(octEncode(shadingNormal),exposure,reflectivity);
+    if (glazing) return;
+    // Without lift spill the same alpha carries emission for the pulse.
+    if (relit && source.w==0.) color.a=(128.+126.*emission)/255.;
+    if(source.w>0. && !glazing){
         // Cache the response in opaque alpha. The lower half remains reserved for empty space.
         vec3 delta=(source.xyz-world)*vec3(1.,1.,1.633);
         float fall=1.-smoothstep(12.,153.,length(delta));
@@ -448,12 +552,252 @@ void main(){
     }
 }`;
 
+// Rebuild the world point under a composite pixel from the scene depth.
+// This inverts project() above, including its 1/6000 depth scale.
+const viewMath = `
+uniform vec2 scale, pan, viewport;
+vec3 toWorld(vec2 frag, float d, out float near) {
+    vec2 s=((frag/viewport)*2.-1.-pan)/scale;
+    float z=-6000.*(2.*d-1.);
+    near=z*angle.w-s.y*angle.z;
+    float h=z*angle.z+s.y*angle.w;
+    vec2 xy=near*angle.xy+s.x*vec2(angle.y,-angle.x);
+    return center+vec3(xy/1.41421356,h/2.30940108);
+}
+vec4 toClip(vec3 p) {
+    vec3 v=(p-center)*vec3(1.41421356,1.41421356,2.30940108);
+    float depth=dot(v.xy,angle.xy);
+    vec2 screen=vec2(dot(v.xy,vec2(angle.y,-angle.x)),v.z*angle.w-depth*angle.z);
+    return vec4(screen*scale+pan,-(depth*angle.w+v.z*angle.z)/6000.,1.);
+}`;
+
+const fullScreen = `#version 300 es
+void main(){ gl_Position=vec4(vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.,0.,1.); }`;
+
+// Runs every animated frame over the cached scene: lift spill, alien
+// pulse, puddle reflections and ripples, wall runoff, lightning and fog.
+const compositeFragment = `#version 300 es
+precision highp float;
+uniform vec4 angle;
+uniform vec3 center;
+${viewMath}
+${weatherNoise}
+uniform highp sampler2D image, normals, sceneDepth;
+uniform vec3 light, flashColor, fogColor, skyColor;
+uniform vec4 flash;
+uniform vec2 fog;
+uniform float time, rain, front;
+uniform int profile, steps;
+uniform bool weather;
+out vec4 color;
+vec2 ripples(vec2 xy, float t) {
+    vec2 g=xy/6.5, base=floor(g-.5), push=vec2(0.);
+    for (int j=0;j<4;j++) {
+        vec2 id=base+vec2(j&1,j>>1);
+        float h=hash(id);
+        vec2 o=(id+.2+.6*vec2(h,hash(id+7.31)))*6.5;
+        float life=fract(t*(.8+.4*h)+h*13.7);
+        vec2 d=xy-o;
+        float r=length(d);
+        float ring=exp(-6.*(r-.5-4.*life)*(r-.5-4.*life))*(1.-life)*(1.-life);
+        push+=d/max(r,.01)*ring;
+    }
+    return push;
+}
+void main() {
+    ivec2 px=ivec2(gl_FragCoord.xy);
+    vec4 c=texelFetch(image,px,0);
+    float d=texelFetch(sceneDepth,px,0).r;
+    gl_FragDepth=d;
+    color=c;
+    if (c.a==0.) return;
+    color.a=min(1.,c.a*2.);
+    float response=max(0.,(255.*c.a-128.)/127.);
+    vec4 n4=texelFetch(normals,px,0);
+    float near;
+    vec3 world=toWorld(gl_FragCoord.xy,d,near);
+    vec3 rgb=c.rgb;
+    if (light!=vec3(0.)) {
+        float beat=1.;
+        // Alien tissue and craft lights breathe out of phase across the map.
+        if (profile>=2) beat=.35+.65*(.5+.5*sin(time*(profile==2 ? 1.6 : 3.1)+dot(world.xy,vec2(.023,.017))+6.*noise(world.xy*.012)));
+        rgb+=light*beat*response*(.17+rgb);
+    }
+    if (weather && n4!=vec4(0.)) {
+        vec3 n=octDecode(n4.rg);
+        float sky=n4.b, mirror=n4.a;
+        vec3 eye=vec3(angle.xy*angle.w,angle.z);
+        if (rain>0. && sky>0.) {
+            if (n.z>.7) {
+                vec2 push=ripples(world.xy,time);
+                n=normalize(n+vec3(push*(mirror>.05 ? .7 : .25),0.));
+                // Drops striking the open floor between puddles.
+                vec2 cell=floor(world.xy/2.3);
+                float spark=step(.985,hash(cell+floor(time*7.)));
+                rgb+=vec3(.55,.65,.8)*spark*sky*.18;
+            } else if (abs(n.z)<.35) {
+                // Runoff: rivulets follow the wall down at uneven speeds.
+                vec2 side=normalize(vec2(-n.y,n.x));
+                float u=dot(world.xy,side)/2.4, lane=floor(u);
+                float h=hash(vec2(lane,3.7));
+                float flow=smoothstep(.52,.86,noise(vec2(lane*1.9,(world.z+time*(14.+16.*h))*.11)));
+                float bead=1.-abs(fract(u)-.5)*2.;
+                float streak=flow*smoothstep(.25,.85,bead)*sky*rain;
+                float grazing=pow(1.-abs(dot(n,eye)),2.);
+                rgb=rgb*(1.-.22*streak)+skyColor*streak*(.12+.45*grazing)+vec3(.6,.7,.85)*streak*.06;
+            }
+        }
+        if (mirror>.02 && n.z>.5) {
+            // Screen-space reflection: march the mirrored view ray through
+            // the cached depth. Misses fall back to the sky colour.
+            vec3 ray=reflect(-eye,n);
+            vec3 hit=skyColor+flashColor*flash.w*.6;
+            float stride=5.;
+            for (int i=0;i<24;i++) {
+                if (i>=steps) break;
+                vec3 p=world+ray*stride*float(i+1)*(1.+.12*float(i));
+                vec4 clip=toClip(p);
+                vec2 st=clip.xy*.5+.5;
+                if (any(lessThan(st,vec2(0.))) || any(greaterThan(st,vec2(1.)))) break;
+                ivec2 probe=ivec2(st*viewport);
+                float scene=texelFetch(sceneDepth,probe,0).r;
+                if (clip.z*.5+.5>scene+.00002 && texelFetch(image,probe,0).a>0.) {
+                    hit=texelFetch(image,probe,0).rgb;
+                    break;
+                }
+            }
+            float fresnel=.35+.65*pow(1.-clamp(dot(n,eye),0.,1.),3.);
+            rgb=mix(rgb,hit*.85,clamp(mirror*fresnel,0.,.8));
+        }
+        if (flash.w>0.) {
+            vec3 toward=flash.xyz-world;
+            float dist=length(toward*vec3(1.,1.,1.633));
+            float close=1./(1.+dist*dist/4900.);
+            float facing=max(0.,dot(n,normalize(toward)));
+            // Rooms catch only what spills through their openings.
+            float lit=flash.w*(sky*(.3+1.4*close*facing)+(1.-sky)*(.04+.3*close*facing));
+            rgb+=flashColor*lit*(.1+rgb);
+        }
+    }
+    if (weather && fog.x>0.) {
+        float haze=1.-exp(-max(0.,front-near)*fog.x);
+        // Ground mist outdoors; spores drift through alien rooms as well.
+        float open=n4==vec4(0.) ? 1. : n4.b;
+        haze+=fog.y*exp(-max(0.,world.z)/26.)*(profile==2 ? .6+.8*noise(world.xy*.011+vec2(time*.05,time*.031)) : open);
+        rgb=mix(rgb,fogColor+flashColor*flash.w*.15,clamp(haze,0.,.75));
+    }
+    color.rgb=rgb;
+}`;
+
+// Streaks fall to the first surface the overhead map finds. A drop above
+// a roof that the floor cutaway hides is not drawn at all.
+const rainVertex = `#version 300 es
+${lighting}
+${viewMath}
+uniform highp sampler2D skyDepth;
+uniform float time, cut, top;
+uniform vec4 area;
+uniform vec2 pixel, wind;
+out vec2 q;
+flat out float fade;
+flat out int splash;
+float h1(float n) { return fract(sin(n*12.9898+4.1)*43758.5453); }
+void main() {
+    float id=float(gl_InstanceID);
+    int corner=int[6](0,1,2,2,1,3)[gl_VertexID%6];
+    q=vec2(corner&1,corner>>1)*2.-1.;
+    vec2 xy=mix(area.xy,area.zw,vec2(h1(id),h1(id+.37)));
+    float ground=skyHeight(texture(skyDepth,skySpace(vec3(xy,0.)).xy).r);
+    float t=fract(time*(.75+.35*h1(id+.71))+h1(id+.13));
+    splash=0;
+    fade=0.;
+    gl_Position=vec4(2.,2.,2.,1.);
+    if (ground>cut+2.) return;
+    if (t<.88) {
+        float z=mix(top,ground,t/.88);
+        vec3 tip=vec3(xy-wind*(z-ground),z), tail=tip+vec3(wind,1.)*10.;
+        vec4 a=toClip(tip), b=toClip(tail);
+        vec2 line=(b.xy-a.xy)/pixel;
+        gl_Position=mix(a,b,q.y*.5+.5);
+        gl_Position.xy+=pixel*vec2(-line.y,line.x)/max(.01,length(line))*q.x*.9;
+        fade=.32+.3*h1(id+.5);
+    } else {
+        float s=(t-.88)/.12;
+        gl_Position=toClip(vec3(xy+q*(.8+3.4*s),ground+.4));
+        fade=(1.-s)*.75;
+        splash=1;
+    }
+}`;
+
+const rainFragment = `#version 300 es
+precision highp float;
+in vec2 q;
+flat in float fade;
+flat in int splash;
+uniform vec3 tint;
+out vec4 color;
+void main() {
+    float a;
+    if (splash==1) {
+        float r=length(q);
+        a=exp(-60.*(r-.8)*(r-.8))*step(r,1.);
+    } else a=(1.-q.x*q.x)*(.25+.75*(q.y*.5+.5));
+    color=vec4(tint,1.)*a*fade;
+}`;
+
+// Bolt channels and arcs as instanced segments widened on screen.
+const boltVertex = `#version 300 es
+uniform vec4 angle;
+uniform vec3 center;
+${viewMath}
+layout(location=0) in vec3 from;
+layout(location=1) in vec3 to;
+layout(location=2) in vec2 style;
+uniform vec2 pixel;
+out vec2 q;
+flat out float power;
+void main() {
+    int corner=int[6](0,1,2,2,1,3)[gl_VertexID%6];
+    q=vec2(corner&1,corner>>1)*2.-1.;
+    vec4 a=toClip(from), b=toClip(to);
+    vec2 line=(b.xy-a.xy)/pixel;
+    float len=max(.01,length(line));
+    gl_Position=mix(a,b,q.y*.5+.5);
+    gl_Position.xy+=pixel*(vec2(-line.y,line.x)/len*q.x+line/len*q.y*.5)*style.x;
+    power=style.y;
+}`;
+
+const boltFragment = `#version 300 es
+precision highp float;
+in vec2 q;
+flat in float power;
+uniform vec3 tint;
+out vec4 color;
+void main() {
+    float d=abs(q.x);
+    float core=exp(-40.*d*d), halo=exp(-4.*d)*.4;
+    color=vec4((tint*(core+halo)+vec3(core*core*.9))*power,0.);
+}`;
+
+// Settings by tileset group. Night city rigs match the city study at 21:00.
+export const rigs = {
+    city: {sky:[.42,.48,.66], room:[.88,.82,.72], key:[.26,.3,.42], night:1, fog:[.1,.15,.25], haze:[.00032,.1],
+           flash:[.72,.84,1], bolt:[.6,.74,1], skyColor:[.2,.27,.42], rain:true, storm:true},
+    base: {sky:[.82,.88,.92], room:[.82,.88,.92], key:[.27,.29,.31], night:0, fog:[.1,.13,.16], haze:[.0002,0],
+           flash:[0,0,0], bolt:[0,0,0], skyColor:[.42,.48,.54], rain:false, storm:false},
+    alien: {sky:[.9,.72,.72], room:[.74,.66,.86], key:[.46,.32,.18], night:0, fog:[.3,.16,.34], haze:[.00018,.09],
+            flash:[.82,.55,1], bolt:[.8,.45,1], skyColor:[.62,.4,.56], rain:false, storm:true, bio:[.2,.95,.55]},
+    ufo: {sky:[.42,.48,.66], room:[.84,.84,.82], key:[.26,.3,.42], night:1, fog:[.1,.15,.25], haze:[.00032,.1],
+          flash:[.72,.84,1], bolt:[.6,.74,1], skyColor:[.2,.27,.42], rain:true, storm:true, bio:[.35,.9,1], arcs:true},
+};
+const profiles = ['city','base','alien','ufo'];
+
 export function renderer(canvas) {
-    // Idle frames keep the opaque depth buffer. Only the glass and
-    // emitted light change, and neither writes depth in shaded mode.
-    const gl = canvas.getContext('webgl2', {alpha:true, antialias:!window.touchGPU, preserveDrawingBuffer:true});
+    // The opaque scene is cached offscreen. Animated frames redraw only the
+    // composite, glass, lift light, rain and lightning on top of it.
+    const gl = canvas.getContext('webgl2', {alpha:true, antialias:!window.touchGPU});
     if (!gl) throw Error('WebGL 2 is unavailable. Enable hardware acceleration and reload.');
-    function link(fs, vs=vertex) {
+    function link(fs, vs=vertex, names=[]) {
         const program = gl.createProgram();
         for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
             const shader = gl.createShader(type);
@@ -466,38 +810,26 @@ export function renderer(canvas) {
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
         const uniforms = {program};
-        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal']) {
+        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal','overhead',...names]) {
             uniforms[name] = gl.getUniformLocation(program, name);
         }
         return uniforms;
     }
-    const caster = link(shadowFragment), uniforms = link(fragment);
-    uniforms.source=gl.getUniformLocation(uniforms.program,'source');
+    const caster = link(shadowFragment), uniforms = link(fragment, vertex,
+        ['source','skyDepth','relit','profile','passView','skyLight','roomLight','keyLight','night','wet','glow']);
     const flux = link(fluxFragment,fluxVertex);
-    const backdrop = link(`#version 300 es
-        precision highp float;
-        uniform sampler2D image;
-        out vec4 color;
-        uniform vec3 light;
-        void main(){
-            color=texelFetch(image,ivec2(gl_FragCoord.xy),0);
-            if(light.b>0.){
-                float response=max(0.,(255.*color.a-128.)/127.);
-                color.rgb+=light*response*(.17+color.rgb);
-                color.a=min(1.,color.a*2.);
-            }
-        }`,
-        `#version 300 es
-        void main(){ gl_Position=vec4(vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.,0.,1.); }`);
-    gl.useProgram(backdrop.program);
-    backdrop.light=gl.getUniformLocation(backdrop.program,'light');
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
-    gl.uniform1i(gl.getUniformLocation(backdrop.program,'image'),2);
+    const composite = link(compositeFragment, fullScreen, ['image','normals','sceneDepth','light','flashColor','fogColor',
+        'skyColor','flash','fog','time','rain','front','profile','steps','weather','viewport']);
+    const rain = link(rainFragment, rainVertex, ['skyDepth','time','cut','top','area','pixel','wind','tint']);
+    const bolt = link(boltFragment, boltVertex, ['pixel','tint']);
+    gl.useProgram(composite.program);
+    for (const [name, unit] of [['image',2],['normals',3],['sceneDepth',4]]) gl.uniform1i(composite[name], unit);
+    gl.useProgram(rain.program);
+    gl.uniform1i(rain.skyDepth, 6);
     gl.useProgram(caster.program);
     gl.uniform1i(caster.casting, true);
     gl.useProgram(uniforms.program);
+    gl.uniform1i(uniforms.skyDepth, 6);
     const depth = gl.createTexture(), shadow = gl.createFramebuffer(), resolution = window.touchGPU ? 1024 : 1536;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, depth);
@@ -537,7 +869,119 @@ export function renderer(canvas) {
         gl.generateMipmap(gl.TEXTURE_2D);
         window.materialMap(gl,atlas.width,atlas.height,atlas.pixels,null,materials);
     }
-    let map, shadowKey, solid, glass, lifts, savedView;
+
+    // Overhead depth for shelter. One texel covers about three units, a
+    // little over one sprite pixel, and it is rebuilt only for a new map.
+    const skyFrame = gl.createFramebuffer();
+    let skyTexture, skySize = 0;
+    function buildSky() {
+        const size = Math.min(window.touchGPU ? 1024 : 2048,
+            Math.max(256, 2**Math.ceil(Math.log2(Math.max(map.size[0], map.size[1])*8))));
+        gl.activeTexture(gl.TEXTURE6);
+        if (size !== skySize) {
+            gl.deleteTexture(skyTexture);
+            skyTexture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, size, size);
+            for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+                                  [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
+                gl.texParameteri(gl.TEXTURE_2D, k, v);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, skyFrame);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, skyTexture, 0);
+            gl.drawBuffers([gl.NONE]);
+            gl.readBuffer(gl.NONE);
+            skySize = size;
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, skyFrame);
+        gl.useProgram(caster.program);
+        gl.uniform1i(caster.overhead, true);
+        for (const i of [0, 1, 3]) gl.enableVertexAttribArray(i);
+        setView(caster, map.size[2], false, true);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.enable(gl.DEPTH_TEST);
+        gl.viewport(0, 0, size, size);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(1, 2);
+        gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+        drawParts(caster, map.size[2], false, map.batches);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+        gl.uniform1i(caster.overhead, false);
+        gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.useProgram(uniforms.program);
+    }
+
+    // Color, normal/exposure/reflectivity and depth for the composite.
+    // Desktop renders multisampled and resolves; phones render directly.
+    const samples = window.touchGPU ? 0 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    const sceneFrame = gl.createFramebuffer(), resolveFrame = gl.createFramebuffer();
+    const sceneTextures = [gl.createTexture(), gl.createTexture(), gl.createTexture()];
+    let renderbuffers = [], targetW, targetH;
+    function sizeTargets(w, h) {
+        if (w === targetW && h === targetH) return;
+        targetW = w;
+        targetH = h;
+        for (const [i, texture] of sceneTextures.entries()) {
+            gl.activeTexture(gl.TEXTURE2+i);
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            gl.texImage2D(gl.TEXTURE_2D, 0, i===2 ? gl.DEPTH_COMPONENT24 : gl.RGBA8, w, h, 0,
+                          i===2 ? gl.DEPTH_COMPONENT : gl.RGBA, i===2 ? gl.UNSIGNED_INT : gl.UNSIGNED_BYTE, null);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        }
+        gl.activeTexture(gl.TEXTURE0);
+        const attach = (frame, targets, buffer) => {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+            for (const [i, target] of targets.entries()) {
+                const point = i===2 ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0+i;
+                if (buffer) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, target);
+                else gl.framebufferTexture2D(gl.FRAMEBUFFER, point, gl.TEXTURE_2D, target, 0);
+            }
+            gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+            if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error('Cannot create the scene buffer.');
+        };
+        if (samples) {
+            for (const buffer of renderbuffers) gl.deleteRenderbuffer(buffer);
+            renderbuffers = [gl.RGBA8, gl.RGBA8, gl.DEPTH_COMPONENT24].map(format => {
+                const buffer = gl.createRenderbuffer();
+                gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+                gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h);
+                return buffer;
+            });
+            attach(sceneFrame, renderbuffers, true);
+            attach(resolveFrame, sceneTextures, false);
+        } else attach(sceneFrame, sceneTextures, false);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    function resolve() {
+        if (!samples) return;
+        gl.disable(gl.SCISSOR_TEST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneFrame);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolveFrame);
+        for (const i of [0, 1]) {
+            gl.readBuffer(gl.COLOR_ATTACHMENT0+i);
+            gl.drawBuffers(i ? [gl.NONE, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
+            gl.blitFramebuffer(0, 0, targetW, targetH, 0, 0, targetW, targetH,
+                               gl.COLOR_BUFFER_BIT | (i ? 0 : gl.DEPTH_BUFFER_BIT), gl.NEAREST);
+        }
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // Weather geometry has its own vertex state.
+    const rainVAO = gl.createVertexArray(), boltVAO = gl.createVertexArray(), boltBuffer = gl.createBuffer();
+    gl.bindVertexArray(boltVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, boltBuffer);
+    for (const [i, size, offset] of [[0,3,0],[1,3,12],[2,2,24]]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, size, gl.FLOAT, false, 32, offset);
+        gl.vertexAttribDivisor(i, 1);
+    }
+    gl.bindVertexArray(null);
+
+    let map, shadowKey, solid, glass, lifts, savedView, tops, hull, skyReady;
     function setMap(scene) {
         map = scene;
         solid = scene.batches.filter(b=>!b.glass);
@@ -545,8 +989,27 @@ export function renderer(canvas) {
         lifts = solid.filter(b=>b.effect==='lift');
         savedView = null;
         shadowKey = null;
+        skyReady = false;
+        storm.next = 0;
+        storm.strike = null;
+        storm.arcs = [];
         if (map.classic) upload(sprites, map.classic);
         upload(instances, map.instances);
+        // Highest surface per tile for picking lightning targets, and the
+        // raised tiles of a craft hull for its arcs.
+        const [w, h] = map.size;
+        tops = new Float32Array(w*h);
+        for (const {offset, copies} of map.batches) {
+            for (let i = offset/2; i < offset/2+4*copies; i += 4) {
+                const [x, y, z, kind] = map.instances.subarray(i, i+4);
+                if (x >= w || y >= h) continue;
+                const top = (kind&3) ? (z+1)*20 : z*20+2;
+                tops[x+y*w] = Math.max(tops[x+y*w], top);
+            }
+        }
+        hull = [];
+        for (let i = 0; i < tops.length; i++) if (tops[i] > 22) hull.push(i);
+
     }
     function setView(pass, level, solo, walls) {
         gl.uniform3f(pass.center, map.size[0]*12, map.size[1]*12, map.size[2]*10);
@@ -581,20 +1044,162 @@ export function renderer(canvas) {
         gl.polygonOffset(1.5, 6);
         drawParts(caster, level, solo);
         gl.disable(gl.POLYGON_OFFSET_FILL);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFrame);
         gl.useProgram(uniforms.program);
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.enable(gl.SCISSOR_TEST);
         shadowKey = key;
     }
+
+    // One localized strike at a time: a forked channel from the clouds to
+    // the tallest exposed point near a random spot in view, then arcs that
+    // crawl over the struck roof. Craft hulls arc on their own.
+    const storm = {next: 0, strike: null, arcs: [], hullNext: 0};
+    function jagged(out, a, b, pieces, spread, width, power) {
+        let p = a;
+        const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
+        const length = Math.hypot(dx, dy, dz);
+        for (let i = 1; i <= pieces; i++) {
+            const t = i/pieces, wobble = i === pieces ? 0 : spread*length/pieces;
+            const q = [a[0]+dx*t+(Math.random()-.5)*wobble*2, a[1]+dy*t+(Math.random()-.5)*wobble*2,
+                       a[2]+dz*t+(Math.random()-.5)*wobble*.6];
+            out.push([p, q, width, power]);
+            p = q;
+        }
+        return out;
+    }
+    function surfacePoint(tile) {
+        const w = map.size[0];
+        return [(tile%w+.2+.6*Math.random())*24, (Math.floor(tile/w)+.2+.6*Math.random())*24, tops[tile]];
+    }
+    function nearbyPoint(tile, reach) {
+        const [w, h] = map.size;
+        const x = Math.min(w-1, Math.max(0, tile%w+Math.round((Math.random()-.5)*2*reach)));
+        const y = Math.min(h-1, Math.max(0, Math.floor(tile/w)+Math.round((Math.random()-.5)*2*reach)));
+        return surfacePoint(x+y*w);
+    }
+    function strikeAt(area, rig, now, ceiling) {
+        const [w] = map.size;
+        let best = -1;
+        // Lightning favours the tallest of a few candidate spots in view,
+        // skipping roofs that the floor cutaway hides.
+        for (let i = 0; i < 24; i++) {
+            const x = Math.floor((area[0]+Math.random()*(area[2]-area[0]))/24);
+            const y = Math.floor((area[1]+Math.random()*(area[3]-area[1]))/24);
+            const tile = Math.min(map.size[0]-1, Math.max(0, x))+Math.min(map.size[1]-1, Math.max(0, y))*w;
+            if (tops[tile] <= ceiling && (best < 0 || tops[tile] > tops[best])) best = tile;
+        }
+        if (best < 0) return;
+        const target = surfacePoint(best), cloud = map.size[2]*20+340;
+        const start = [target[0]+(Math.random()-.5)*160, target[1]+(Math.random()-.5)*160, cloud];
+        const channel = jagged([], start, target, 26, .45, 7, 1);
+        for (let b = 0; b < 3; b++) {
+            const [from] = channel[6+Math.floor(Math.random()*14)];
+            const end = [from[0]+(Math.random()-.5)*130, from[1]+(Math.random()-.5)*130, from[2]-60-Math.random()*90];
+            jagged(channel, from, end, 9, .5, 3.5, .55);
+        }
+        storm.strike = {target, channel, start: now, tile: best, color: rig.bolt, flash: rig.flash};
+        const middle = [map.size[0]*12, map.size[1]*12];
+        const distance = Math.hypot(target[0]-middle[0], target[1]-middle[1]);
+        window.rumble?.(.35+distance/1400, rig === rigs.alien);
+    }
+    // Strike power: return stroke, a dark gap, a restrike, then decay.
+    function envelope(age) {
+        if (age < 70) return 1;
+        if (age < 140) return .3;
+        if (age < 230) return .95;
+        return Math.max(0, Math.exp(-(age-230)/260)-.02);
+    }
+    function weather(rig, camera, area, now) {
+        const segments = [];
+        let flash = null;
+        if (rig.storm && camera.storm) {
+            if (now === null) {
+                // Reduced motion: hold one strike at reduced brightness.
+                if (!storm.strike) strikeAt(area, rig, 0, camera.level*20+2);
+                if (!storm.strike) return {segments, flash};
+                storm.strike.start = 0;
+                flash = [...storm.strike.target, .6];
+                for (const s of storm.strike.channel) segments.push([s[0], s[1], s[2], s[3]*.6]);
+            } else {
+                if (!storm.next) storm.next = now+1500;
+                if (now >= storm.next) {
+                    strikeAt(area, rig, now, camera.level*20+2);
+                    storm.next = now+5500+Math.random()*8000;
+                }
+                const strike = storm.strike;
+                if (strike) {
+                    const age = now-strike.start, power = envelope(age);
+                    if (age < 520) for (const s of strike.channel) segments.push([s[0], s[1], s[2]*(age<230 ? 1 : .7), s[3]*power]);
+                    // Residual arcs crawl over the struck roof for a second.
+                    if (age > 120 && age < 1500) {
+                        if (!strike.crawl || now-strike.crawl > 65) {
+                            strike.crawl = now;
+                            strike.arcs = [];
+                            for (let i = 0; i < 3; i++)
+                                jagged(strike.arcs, strike.target, nearbyPoint(strike.tile, 1.2), 6, .6, 2.4, .5+.5*Math.random());
+                        }
+                        const fade = 1-(age-120)/1380;
+                        for (const s of strike.arcs) segments.push([s[0], s[1], s[2], s[3]*fade]);
+                        power < .2 && (flash = [...strike.target, .18*fade]);
+                    }
+                    if (power >= .2) flash = [...strike.target, power];
+                    if (age > 1600) storm.strike = null;
+                }
+            }
+        }
+        // Damaged craft short out across their hulls whenever lit.
+        if (rig.arcs && hull.length && now !== null) {
+            const shown = hull.filter(i => tops[i] <= camera.level*20+2);
+            if (now >= storm.hullNext && shown.length) {
+                const tile = shown[Math.floor(Math.random()*shown.length)];
+                storm.hullArc = {tile, from: surfacePoint(tile), start: now, life: 280+Math.random()*420};
+                storm.hullNext = now+900+Math.random()*2200;
+            }
+            const arc = storm.hullArc;
+            if (arc && now-arc.start < arc.life) {
+                if (!arc.shape || now-arc.shaped > 55) {
+                    arc.shaped = now;
+                    arc.shape = jagged([], arc.from, nearbyPoint(arc.tile, 1.5), 7, .7, 2.6, .7+.3*Math.random());
+                }
+                for (const s of arc.shape) segments.push(s);
+                if (!flash || flash[3] < .25) flash = [...arc.from, .22*(.6+.4*Math.random())];
+            }
+        }
+        return {segments, flash};
+    }
+
+    // World rectangle under the screen, for placing rain near the camera.
+    function visibleArea(camera, w, h) {
+        const {yaw, pitch, zoom, x, y} = camera;
+        const cos = Math.cos(yaw), sin = Math.sin(yaw), tilt = Math.max(.05, Math.sin(pitch)), rise = Math.cos(pitch);
+        const xs = [], ys = [];
+        for (const px of [0, w]) for (const py of [0, h]) for (const z of [0, map.size[2]*20]) {
+            const sx = (px-w/2-x)/zoom, sy = (h/2-py+y)/zoom;
+            const vz = (z-map.size[2]*10)*2.30940108;
+            const a = (vz*rise-sy)/tilt;
+            xs.push((a*cos+sx*sin)/Math.SQRT2+map.size[0]*12);
+            ys.push((a*sin-sx*cos)/Math.SQRT2+map.size[1]*12);
+        }
+        return [Math.max(0, Math.min(...xs)), Math.max(0, Math.min(...ys)),
+                Math.min(map.size[0]*24, Math.max(...xs)), Math.min(map.size[1]*24, Math.max(...ys))];
+    }
+
     function draw(camera, time) {
         if (!map) return;
         const {yaw, pitch, zoom, x, y, level, solo, walls, mode, split} = camera;
         const w = canvas.clientWidth, h = canvas.clientHeight;
-        const ratio = Math.min(devicePixelRatio, 2, window.touchGPU ? Math.sqrt(1600000/(w*h)) : 2);
+        // Phones and tablets keep about 2.2 million shaded pixels. That is
+        // full resolution on an iPhone and close to it on an iPad.
+        const ratio = Math.min(devicePixelRatio, 2, window.touchGPU ? Math.sqrt(2200000/(w*h)) : 2);
         if (canvas.width !== Math.round(w*ratio) || canvas.height !== Math.round(h*ratio)) {
             canvas.width = Math.round(w*ratio);
             canvas.height = Math.round(h*ratio);
+        }
+        sizeTargets(canvas.width, canvas.height);
+        if (!skyReady) {
+            buildSky();
+            skyReady = true;
         }
         const cut = mode === 'compare' ? Math.round(canvas.width*split) : mode === 'classic' ? canvas.width : 0;
         const close=mode!=='mesh' && cut<canvas.width && zoom*ratio>2/3;
@@ -614,96 +1219,174 @@ export function renderer(canvas) {
             }
             return false;
         }
+        const lit = !!camera.lit && mode !== 'classic';
+        const rig = rigs[camera.profile] ?? rigs.city;
+        const pass = lit ? camera.pass || 0 : 0;
+        const live = lit && !pass && cut < canvas.width;
+        const raining = live && rig.rain && camera.rain;
         const emit=close && lifts.some(visible);
-        const animate=time!=null && close && (emit || glass.some(b=>(map.instances[b.offset/2+3]&4) && visible(b)));
+        const animate=time!=null && (live && (raining || (rig.storm && camera.storm) || rig.bio) ||
+            close && (emit || glass.some(b=>(map.instances[b.offset/2+3]&4) && visible(b))));
         const spill=camera.spill && emit ? camera.spill : 0;
-        const view=animate || spill ? [w,h,ratio,yaw,pitch,zoom,x,y,level,solo,walls,cut,!!spill].join(':') : null;
-        const reuse=view && view===savedView;
+        const glow = camera.glow ?? 1;
+        const view=[w,h,ratio,yaw,pitch,zoom,x,y,level,solo,walls,cut,!!spill,mode,lit,camera.profile,raining,pass,glow].join(':');
+        const reuse=view===savedView;
+        const phase=time!=null && animate ? time%2000/2000 : .28;
+        const pulse=.5-.5*Math.cos(phase*2*Math.PI);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFrame);
         gl.viewport(0, 0, canvas.width, canvas.height);
-        if (!reuse) {
-            gl.disable(gl.SCISSOR_TEST);
-            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        }
-        savedView=view;
-        gl.enable(gl.SCISSOR_TEST);
         function cameraView(pass) {
             gl.uniform4f(pass.angle, cos, sin, tilt, rise);
             gl.uniform2f(pass.scale, 2*zoom/w, 2*zoom/h);
             gl.uniform2f(pass.pan, 2*x/w, -2*y/h);
             setView(pass, level, solo, walls);
         }
-        cameraView(uniforms);
-        const phase=animate ? time%2000/2000 : .28;
-        const pulse=.5-.5*Math.cos(phase*2*Math.PI);
-        gl.uniform2f(uniforms.liftColor,(101+122*pulse)/255,(182-81*pulse)/255);
-        const i=emit ? lifts[0].offset/2 : 0;
-        gl.uniform4f(uniforms.source,(map.instances[i]+1)*24,(map.instances[i+1]+1)*24,13,spill);
-        gl.uniform1i(uniforms.mesh, mode==='mesh');
-        if (cut && !reuse) {
-            gl.disable(gl.DEPTH_TEST);
-            gl.scissor(0, 0, cut, canvas.height);
-            gl.uniform1i(uniforms.classic, true);
-            gl.disableVertexAttribArray(0);
-            gl.disableVertexAttribArray(1);
-            gl.disableVertexAttribArray(3);
-            gl.bindBuffer(gl.ARRAY_BUFFER, sprites);
-            gl.vertexAttribPointer(2, 4, gl.UNSIGNED_SHORT, false, 0, 0);
-            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, map.classic.length/4);
-        }
-        if (cut < canvas.width) {
-            gl.enable(gl.DEPTH_TEST);
-            gl.scissor(cut, 0, canvas.width-cut, canvas.height);
-            gl.uniform1i(uniforms.classic, false);
-            gl.enableVertexAttribArray(0);
-            gl.enableVertexAttribArray(1);
-            gl.enableVertexAttribArray(3);
-            gl.bindBuffer(gl.ARRAY_BUFFER, instances);
-            if (!reuse) {
+        if (!reuse) {
+            gl.disable(gl.SCISSOR_TEST);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.useProgram(uniforms.program);
+            cameraView(uniforms);
+            gl.uniform1i(uniforms.relit, lit);
+            gl.uniform1i(uniforms.profile, profiles.indexOf(camera.profile) < 0 ? 0 : profiles.indexOf(camera.profile));
+            gl.uniform1i(uniforms.passView, pass);
+            gl.uniform3fv(uniforms.skyLight, rig.sky);
+            gl.uniform3fv(uniforms.roomLight, rig.room);
+            gl.uniform3fv(uniforms.keyLight, rig.key);
+            gl.uniform1f(uniforms.night, rig.night);
+            gl.uniform1f(uniforms.wet, raining || (lit && pass && rig.rain && camera.rain) ? 1 : 0);
+            gl.uniform1f(uniforms.glow, glow);
+            gl.uniform2f(uniforms.liftColor,(101+122*pulse)/255,(182-81*pulse)/255);
+            const i=emit ? lifts[0].offset/2 : 0;
+            gl.uniform4f(uniforms.source,(map.instances[i]+1)*24,(map.instances[i+1]+1)*24,13,spill);
+            gl.uniform1i(uniforms.mesh, mode==='mesh');
+            if (cut) {
+                gl.disable(gl.DEPTH_TEST);
+                gl.scissor(0, 0, cut, canvas.height);
+                gl.uniform1i(uniforms.classic, true);
+                gl.disableVertexAttribArray(0);
+                gl.disableVertexAttribArray(1);
+                gl.disableVertexAttribArray(3);
+                gl.bindBuffer(gl.ARRAY_BUFFER, sprites);
+                gl.vertexAttribPointer(2, 4, gl.UNSIGNED_SHORT, false, 0, 0);
+                gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, map.classic.length/4);
+            }
+            if (cut < canvas.width) {
+                gl.enable(gl.DEPTH_TEST);
+                gl.scissor(cut, 0, canvas.width-cut, canvas.height);
+                gl.uniform1i(uniforms.classic, false);
+                gl.enableVertexAttribArray(0);
+                gl.enableVertexAttribArray(1);
+                gl.enableVertexAttribArray(3);
+                gl.bindBuffer(gl.ARRAY_BUFFER, instances);
                 castShadows(level, solo, walls);
                 drawParts(uniforms, level, solo);
-                if (view) {
-                    gl.activeTexture(gl.TEXTURE2);
-                    gl.copyTexImage2D(gl.TEXTURE_2D,0,gl.RGBA,0,0,canvas.width,canvas.height,0);
-                    gl.activeTexture(gl.TEXTURE0);
-                }
             }
-            if(reuse || spill){
-                gl.disable(gl.DEPTH_TEST);
-                gl.useProgram(backdrop.program);
-                const power=1.6*spill*(.8+.5*pulse);
-                gl.uniform3f(backdrop.light,.015*power,(101+122*pulse)/255*power,((182-81*pulse)/255+.18)*power);
-                gl.drawArrays(gl.TRIANGLES,0,3);
-                gl.useProgram(uniforms.program);
-                gl.enable(gl.DEPTH_TEST);
-            }
-            // Test against the interior without occluding other panes.
-            if (glass.length || lifts.length) {
-                // Keep the two-second palette cycle in sync with the rising light.
-                function field(pass) {
-                    gl.uniform1f(pass.phase,phase);
-                    gl.uniform2f(pass.liftColor,(101+122*pulse)/255,(182-81*pulse)/255);
-                }
-                field(uniforms);
-                gl.uniform1i(uniforms.glazing, true);
-                gl.enable(gl.BLEND);
-                gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-                gl.depthMask(mode==='mesh');
-                drawParts(uniforms, level, solo, glass);
-                gl.uniform1i(uniforms.glazing, false);
-                if (emit) {
-                    gl.useProgram(flux.program);
-                    cameraView(flux);
-                    field(flux);
-                    gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-                    drawParts(flux,level,solo,lifts,walls);
-                    gl.useProgram(uniforms.program);
-                }
-                gl.depthMask(true);
-                gl.disable(gl.BLEND);
-                return animate;
-            }
+            resolve();
+            savedView=view;
         }
-        return false;
+
+        // Composite onto the canvas and restore its depth for the overlays.
+        const now = time ?? null;
+        const area = visibleArea(camera, w, h);
+        const sky = live ? weather(rig, camera, area, now) : {segments: [], flash: null};
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.ALWAYS);
+        gl.useProgram(composite.program);
+        cameraView(composite);
+        gl.uniform2f(composite.viewport, canvas.width, canvas.height);
+        gl.uniform1i(composite.weather, live);
+        gl.uniform1i(composite.profile, Math.max(0, profiles.indexOf(camera.profile)));
+        gl.uniform1i(composite.steps, window.touchGPU ? 10 : 20);
+        gl.uniform1f(composite.time, (now ?? 0)/1000);
+        gl.uniform1f(composite.rain, raining ? 1 : 0);
+        gl.uniform3fv(composite.skyColor, rig.skyColor);
+        gl.uniform3fv(composite.fogColor, rig.fog);
+        gl.uniform3fv(composite.flashColor, sky.flash ? (storm.strike?.flash ?? rig.flash) : [0, 0, 0]);
+        gl.uniform4fv(composite.flash, sky.flash ?? [0, 0, 0, 0]);
+        if (sky.flash && rig.arcs && !storm.strike) gl.uniform3f(composite.flashColor, .55, .85, 1);
+        gl.uniform2fv(composite.fog, rig.haze);
+        // Depth of the map's nearest corner: fog grows with distance from it.
+        gl.uniform1f(composite.front, 12*Math.SQRT2*(map.size[0]*Math.abs(cos)+map.size[1]*Math.abs(sin)));
+        if (spill) {
+            const power=1.6*spill*(.8+.5*pulse);
+            gl.uniform3f(composite.light,.015*power,(101+122*pulse)/255*power,((182-81*pulse)/255+.18)*power);
+        } else if (live && rig.bio) gl.uniform3fv(composite.light, rig.bio.map(c => c*.9*glow));
+        else gl.uniform3f(composite.light, 0, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.depthFunc(gl.LESS);
+        gl.useProgram(uniforms.program);
+        if (cut >= canvas.width) return false;
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(cut, 0, canvas.width-cut, canvas.height);
+        gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+        cameraView(uniforms);
+        // Test against the interior without occluding other panes.
+        if (glass.length || lifts.length) {
+            // Keep the two-second palette cycle in sync with the rising light.
+            function field(pass) {
+                gl.uniform1f(pass.phase,phase);
+                gl.uniform2f(pass.liftColor,(101+122*pulse)/255,(182-81*pulse)/255);
+            }
+            field(uniforms);
+            gl.uniform1i(uniforms.glazing, true);
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            gl.depthMask(mode==='mesh');
+            drawParts(uniforms, level, solo, glass);
+            gl.uniform1i(uniforms.glazing, false);
+            if (emit) {
+                gl.useProgram(flux.program);
+                cameraView(flux);
+                field(flux);
+                gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+                drawParts(flux,level,solo,lifts,walls);
+                gl.useProgram(uniforms.program);
+            }
+            gl.depthMask(true);
+            gl.disable(gl.BLEND);
+        }
+        if (raining || sky.segments.length) {
+            gl.enable(gl.BLEND);
+            gl.depthMask(false);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            if (raining) {
+                gl.bindVertexArray(rainVAO);
+                gl.useProgram(rain.program);
+                cameraView(rain);
+                gl.uniform2f(rain.pixel, 2/w, 2/h);
+                gl.uniform1f(rain.time, (now ?? 0)/1000);
+                gl.uniform1f(rain.cut, level*20);
+                gl.uniform1f(rain.top, map.size[2]*20+70);
+                gl.uniform4fv(rain.area, area);
+                gl.uniform2f(rain.wind, .16, -.07);
+                gl.uniform3f(rain.tint, ...(storm.strike ? [.75, .82, .95] : [.42, .5, .62]));
+                const drops = Math.round(Math.min(window.touchGPU ? 2400 : 4800, w*h/(window.touchGPU ? 380 : 240)));
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, drops);
+            }
+            if (sky.segments.length) {
+                const data = new Float32Array(sky.segments.length*8);
+                sky.segments.forEach(([a, b, width, power], i) => data.set([...a, ...b, width, power], i*8));
+                gl.bindVertexArray(boltVAO);
+                gl.bindBuffer(gl.ARRAY_BUFFER, boltBuffer);
+                gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+                gl.useProgram(bolt.program);
+                cameraView(bolt);
+                gl.uniform2f(bolt.pixel, 2/w, 2/h);
+                gl.uniform3fv(bolt.tint, storm.strike?.color ?? [.55, .85, 1]);
+                gl.blendFunc(gl.ONE, gl.ONE);
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sky.segments.length);
+            }
+            gl.bindVertexArray(null);
+            gl.useProgram(uniforms.program);
+            gl.depthMask(true);
+            gl.disable(gl.BLEND);
+        }
+        return animate;
     }
     return {setAtlas, setMap, draw};
 }
