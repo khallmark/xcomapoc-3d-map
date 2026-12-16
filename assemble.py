@@ -112,7 +112,7 @@ def assemble(cd):
     page = (root / "explore.template").read_text(encoding="utf-8")
     for name in ("study", "private", "surface", "modules", "buildings", "districts", "vegetation", "transit",
                  "landmarks", "geometry", "lighting", "renderer", "craft", "physics", "flight", "sprites",
-                 "reflections", "camera"):
+                 "reflections", "storm", "camera"):
         source = (root / f"{name}.js").read_text(encoding="utf-8")
         page = page.replace(f"/*{name}*/", source)
     page = page.replace("TUBE_PORTS", json.dumps(ports.tolist()))

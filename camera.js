@@ -98,7 +98,7 @@ function drawCity(w,h,pixelWidth,pixelHeight,fast){
   gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
  }
  if(fast){activeProgram=program;gl.useProgram(program)}
- if(reflective){flightZoom=focal;reflectScene()}
+ if(reflective){flightZoom=focal;reflectScene();repaintWeather()}
 }
 function update(){
  if(flying)return;
@@ -257,18 +257,14 @@ if (!$('ground').hidden) {
   location.assign(target);
  };
 }
-window.study(true,(hour,pass,rain)=>{
+const repaintWeather=window.study(true,(hour,pass,rain)=>{
  if(targetW && raining===rain && lightingPass===pass && sunHour===hour)return;
  raining=rain;
  lightingPass=pass;
  gl.uniform1i(uniform('passView'),pass);
  sunHour=hour;
  if(!queued){queued=true;requestAnimationFrame(()=>{if(queued)draw()})}
-},(x,y,power)=>{
- strikeX=x;strikeY=y;flash=power;
- if(!document.hidden && !queued && targetW && !lightingPass && sunHour!==null && picture.hidden &&
-    (!flying || paused && hangar.hidden) && !gl.isContextLost())reflectScene();
-});
+},stormFrame);
 if(url.searchParams.has('bench'))window.renderStudy=h=>{if(h!==undefined)sunHour=h;draw()};
 const requested=url.searchParams.get('mode');
 if(initial==='fly')$('fly').click();

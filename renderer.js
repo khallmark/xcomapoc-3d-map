@@ -195,7 +195,8 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  albedo*=1.-.21*puddles;
  N=normalize(mix(N,n,.68*puddles));
  if(passView==7)return vec3(metal+road*.6,leaf,glass+road*.6);
- surfaceInfo=vec4(N*.5+.5,max(.38*puddles,.29*glass+.13*metal));
+ // Reserve the upper half of alpha for wet paving, leaving roofs and vegetation dry.
+ surfaceInfo=vec4(N*.5+.5,puddles>0.?.5+.38*puddles:.29*glass+.13*metal);
  float gloss=max(glass,.68*metal);
  vec3 sky=mix(vec3(.57,.63,.73),vec3(.36,.41,.59),evening)+.09*N.z;
  vec3 key=mix(vec3(.54,.45,.32),vec3(1.18,.62,.23),evening);

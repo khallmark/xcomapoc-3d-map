@@ -280,6 +280,7 @@
        /*flight*/
        /*sprites*/
        /*reflections*/
+       /*storm*/
        /*camera*/
       }
       window.recoverViewer(city,$('loading'));

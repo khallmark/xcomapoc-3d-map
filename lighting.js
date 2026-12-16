@@ -1,5 +1,6 @@
 // Rasterize each rebuilt top into the same height field used by the map and shadows.
 const occupancy=new Uint8Array(400*400*24),lights=new Uint8Array(400*400*4);
+const rooftops=[];
 // Inject the luminous facade samples into a coarser RGB irradiance volume.
 const radiance=new Uint8Array(200*200*12*4);
 function inject(x,y,z,r,g,b){
@@ -46,9 +47,15 @@ for(let step=0;step<4;step++){
  }
 }
 function rasterize(v){
+let roof,score=0;
 for(let i=0;i<v.length;i+=24){
  const x=v[i],y=v[i+1],z=v[i+2],u=v[i+8],w=v[i+9],a=v[i+16],b=v[i+17];
  const det=(u-x)*(b-y)-(a-x)*(w-y);if(Math.abs(det)<1e-5)continue;
+ // Keep a point strictly inside a substantial, near-horizontal roof triangle.
+ const h=(z+v[i+10]+v[i+18])/3,area=Math.abs(det);
+ if(h>=26 && area>24 && Math.max(Math.abs(z-v[i+10]),Math.abs(z-v[i+18]))<3 && h+Math.sqrt(area)*.25>score){
+  roof=[(x+u+a)/3,(y+w+b)/3,h];score=h+Math.sqrt(area)*.25;
+ }
  for(let j=Math.floor(Math.min(y,w,b));j<Math.max(y,w,b);j++)for(let k=Math.floor(Math.min(x,u,a));k<Math.max(x,u,a);k++){
   const r=((k+.5-x)*(b-y)-(j+.5-y)*(a-x))/det,t=((u-x)*(j+.5-y)-(w-y)*(k+.5-x))/det;
   if(r>=0&&t>=0&&r+t<=1){
@@ -58,6 +65,7 @@ for(let i=0;i<v.length;i+=24){
   }
  }
 }
+if(roof)rooftops.push(roof);
 }
 // Sweep the skyline toward the lower-right, storing the local shadow ceiling.
 function skyline(height){
