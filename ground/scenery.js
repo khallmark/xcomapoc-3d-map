@@ -407,19 +407,44 @@ function lounger(out,n) {
     }
 }
 
-function chair(out, angle) {
-    const a = angle*Math.PI/180, c = Math.cos(a), s = Math.sin(a);
-    const rotate = ([x,y,z]) => [12+c*x-s*y,12+s*x+c*y,z];
-    const bar = (...bounds) => block(out,rotate,...bounds);
-    bar(-7,-6,6.5, 7,6,8);
-    bar(-7,5,10, 7,7,14);
-    for (const x of [-7.5,6.5]) {
-        bar(x,-7,2, x+1,7,2.7);
-        bar(x,-7,2.7, x+1,-6,10);
-        bar(x,-6,9.3, x+1,6,10);
-        bar(x,5,7, x+1,6,13);
+// Tubular cantilever chairs. Each entry is fitted to its sprite outline:
+// [x, y, turn, half width, half depth, seat height, back height, back
+// lean, front and rear base overhang, arm height (0 for none), floor ring].
+// The local front is -y and the backrest stands at +y.
+const chairs = {
+    '01F170':[9,8,0,6,7,5.75,4.75,0.05,0.13,0.38,3.13,1],
+    '01F171':[10.5,9,105,6,5.63,6.13,4,-0.03,-0.25,3,0,1],
+    '01F172':[8.5,11,-155,4.75,6.5,5.63,5.5,0.45,-0.5,3,4,1],
+    '01F173':[12,12,140,6.38,5.88,6.75,6,0.1,-0.5,0.75,3.63,0],
+    '01F174':[10.25,9,100,6.63,5.38,6.63,4,0.22,-0.5,3,0,1],
+    '01F175':[10.5,12,-150,6.25,6.75,6.75,5.25,0.28,-0.5,-1,3.88,0],
+    '01F176':[12,12,140,6.38,5.88,7,6,0.02,-0.5,0.75,4.13,0],
+    '01F177':[9,8.75,2.5,6.13,6.25,6.75,4.25,0.12,1.5,0.63,2.63,1],
+    '02F47':[13,14,180,6.88,4.25,5.75,7,0.2,0.5,2.75,2,0],
+    '02F48':[11,12,315,6.75,6,5.25,9.75,0.05,1,1.5,5.25,0],
+    '02F49':[17,13.5,95,6.5,6,7,5,0,-0.12,-1,0,0],
+    '02F54':[13,11,15,6.38,6,8.5,4.5,0.3,0.25,-1,3.13,1],
+    '02F55':[8,11,-152.5,4.88,6.63,6.25,5,0.45,-0.5,2.75,0,1],
+    '02F66':[12,10,140,6.5,5.88,7.5,6,0.02,-0.5,-0.87,3.88,0],
+    '02F67':[8,8,0,6,6.5,6.63,4.75,0.15,1.5,0.25,0,1],
+};
+
+function chair(out, [cx,cy,angle,w,d,seat,back,lean,front,rear,arm,ring]) {
+    const a=angle*Math.PI/180, c=Math.cos(a), s=Math.sin(a), t=.9;
+    const rotate=([x,y,z])=>[cx+c*x-s*y,cy+s*x+c*y,z];
+    const bar=(...bounds)=>block(out,rotate,...bounds);
+    bar(-w,-d,seat-1.3, w,d,seat);
+    block(out,([x,y,z])=>rotate([x,y+(z-seat)*lean,z]),-w,d-1.4,seat+1, w,d,seat+back);
+    if (ring) for (const y of [-d-front,d+rear-t]) bar(-w-t,y,0, w+t,y+t,t);
+    for (const x of [-w-t,w]) {
+        bar(x,-d-front,0, x+t,d+rear,t);
+        bar(x,-d-front,0, x+t,-d-front+t,seat-1);
+        bar(x,-d-front,seat-1.3-t, x+t,-d+1,seat-1.3);
+        if (arm) {
+            bar(x,-d+1,seat+arm-t, x+t,d,seat+arm);
+            bar(x,-d+1,seat, x+t,-d+1+t,seat+arm);
+        }
     }
-    bar(-6.5,6,2, 6.5,7,2.7);
 }
 
 // The two platform chairs are mirrored, with an open back and overhead lamp.
@@ -1440,10 +1465,6 @@ function cabinet(out, n) {
         bar(10,20,z+3.7,14,20.3,z+4.1,16);
     }
 }
-
-const chairs = {'01F170':0,'01F171':30,'01F172':-150,'01F173':135,
-                '01F174':30,'01F175':-150,'01F176':135,'01F177':0,
-                '02F47':180,'02F48':135,'02F49':90,'02F54':30,'02F55':-150,'02F66':135,'02F67':0};
 
 // Tags identify the first appearance of identical artwork across the CD.
 // Leave unrelated parts alone even when they share the same collision mask.
