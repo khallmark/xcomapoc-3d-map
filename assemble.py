@@ -110,8 +110,9 @@ def assemble(cd):
     raw = b"".join(a.tobytes() for a in (day, masks, art, dusk, rows[:, [0, 11, 12]]))
     root = Path(__file__).resolve().parent
     page = (root / "explore.template").read_text(encoding="utf-8")
-    for name in ("private", "surface", "modules", "buildings", "districts", "vegetation", "transit",
-                 "landmarks", "geometry", "lighting", "renderer", "craft", "physics", "flight", "sprites", "camera"):
+    for name in ("study", "private", "surface", "modules", "buildings", "districts", "vegetation", "transit",
+                 "landmarks", "geometry", "lighting", "renderer", "craft", "physics", "flight", "sprites",
+                 "reflections", "camera"):
         source = (root / f"{name}.js").read_text(encoding="utf-8")
         page = page.replace(f"/*{name}*/", source)
     page = page.replace("TUBE_PORTS", json.dumps(ports.tolist()))
