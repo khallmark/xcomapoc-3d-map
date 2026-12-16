@@ -1,6 +1,7 @@
 // Each shape is keyed by the actual tiles, never by a parcel number.
 const architecture=new Set(),patterns=new Map();
 function rebuild(p,n,m,h,build,include){
+ if(p<10000||p%100+n>100||Math.floor(p/100)%100+m>100||p+10000*(h-1)>=layout.length)return;
  const cells=[],rows=[];
  for(let z=0;z<h;z++){
   const row=[];
@@ -12,6 +13,7 @@ function rebuild(p,n,m,h,build,include){
   }
   rows.push(row);
  }
+ if(!cells.length)return;
  const key=rows.join('|');
  if(!patterns.has(key))patterns.set(key,clad(build(rows)));
  const item=place(patterns.get(key),p,0,0,16*Math.hypot(n,m)+2);
@@ -53,10 +55,10 @@ function littleRoof([[t]]){
  return shape;
 }
 function warehouse(rows){
- // Pad each row with one empty tile so the 2 x 3 assembly has square sheet coordinates.
- const padded=rows.map(r=>[r[0],r[1],0,r[2],r[3],0,r[4],r[5],0]);
- const shape=model(),{front,back}=facade(composite(padded,3),80,88);
- pitched(shape,[[-32,30],[-27,34],[-16,40],[0,44],[16,40],[27,34],[32,30]],48,front,back);
+ const n=rows[0].length/2;
+ const padded=rows.map(row=>row.flatMap((t,i)=>i%2?[t,...Array(n-2).fill(0)]:[t]));
+ const shape=model(),{front,back}=facade(composite(padded,n),32+16*n,64+8*n);
+ pitched(shape,[[-32,30],[-27,34],[-16,40],[0,44],[16,40],[27,34],[32,30]],16*n,front,back);
  return shape;
 }
 function skylights(rows){
@@ -114,8 +116,9 @@ function gallery([[t]]){
  const family=galleryTiles.findIndex(row=>row.includes(t));
  const k=galleryTiles[family].indexOf(t),corner=family%2===0,cap=family<2;
  const shape=model(),steps=corner?24:3;
- const profile=cap?Array.from({length:17},(_,i)=>[32*Math.sin(i*Math.PI/32),2+14*Math.cos(i*Math.PI/32)]):[[0,16],[27,16],[30,15.6],[31.5,14.4],[32,12]];
- if(!cap)profile.push([32,2]);
+ const plinth=family>=4;
+ const profile=cap?Array.from({length:17},(_,i)=>[32*Math.sin(i*Math.PI/32),2+14*Math.cos(i*Math.PI/32)]):
+  plinth?[[0,16],[32,16],[32,14],[31,13],[31,3],[32,2]]:[[0,16],[27,16],[30,15.6],[31.5,14.4],[32,12],[32,2]];
  profile.push([32,0]);
  const lit=cap?[225,225,225,225,225,225,224,224,226,226,225,225,224,225,226,226]:[225,226,226,225,226];
  const shade=cap?[225,226,226,227,228,228,229,229,229,228,227,226,226,227,228,229]:[225,226,227,228,229];
@@ -132,7 +135,8 @@ function gallery([[t]]){
   for(let j=1;j<profile.length;j++){
    const p=profile[j-1],q=profile[j];
    let color;
-   if(q[1]===0)color=band(70,74);
+   if(plinth)color=j===4&&!frame?band(225,229):band(67,70);
+   else if(q[1]===0)color=band(70,74);
    else if(frame||cap&&(j===1||j===16))color=band(68,69);
    else color=band(lit[j-1],shade[j-1]);
    shape.quad(point(i,p),point(i+1,p),point(i+1,q),point(i,q),color);
@@ -264,19 +268,29 @@ function glassPlinth(rows){
 }
 function whiteHall(rows){
  const shape=model(),{quad}=shape;
- const {front,back}=facade(composite(rows,3),112,88);
+ // The same two end walls repeat under the clerestory. Use separate
+ // reveals and window strips so no part of the roof projects down a wall.
+ const h=rows.length*16-20;
  for(const s of [-1,1]){
-  const x=s*39,y=s*25,paint=s>0?front:back;
-  quad([-39,y,0],[39,y,0],[39,y,28],[-39,y,28],paint);
-  quad([x,-25,0],[x,25,0],[x,25,28],[x,-25,28],paint);
-  quad([0,-25,28],[x,-25,28],[x,25,28],[0,25,28],s>0?front:back);
+  const x=s*39,y=s*25;
+  quad([-39,y,0],[39,y,0],[39,y,h],[-39,y,h],23);
+  quad([x,-25,0],[x,25,0],[x,25,12],[x,-25,12],25);
+  quad([0,-25,h],[x,-25,h],[x,25,h],[0,25,h],whiteRoof);
+  for(let z=h-16;z>=0;z-=16){
+   for(const [a,b,c] of [[0,3,22],[3,5,10],[5,7,7],[7,9,10],[9,16,20]]){
+    quad([x,-25,z+a],[x,25,z+a],[x,25,z+b],[x,-25,z+b],c);
+   }
+   for(const u of [-34,-26,-18,-10,10,18,26,34])
+    quad([u-3,y+s*.1,z+2],[u+3,y+s*.1,z+2],[u+3,y+s*.1,z+14],[u-3,y+s*.1,z+14],18);
+  }
   for(const w of [5,14,21]){
-   const X=s*w,z=w===5?44:32;
+   const X=s*w,z=h+(w===5?16:4);
    quad([X,-24,0],[X,24,0],[X,24,z],[X,-24,z],26);
    quad([X-1,-24,z],[X+1,-24,z],[X+1,24,z],[X-1,24,z],16);
    for(const Y of [-26,26])quad([X-1,Y,0],[X+1,Y,0],[X+1,Y,z],[X-1,Y,z],21);
   }
  }
+ extrusion(shape,-4.9,4.9,[[-24,h],[-24,h+11],[-21,h+15.9],[21,h+15.9],[24,h+11],[24,h]],whiteRoof,24);
  return shape;
 }
 function smallHangar(rows){
@@ -353,16 +367,20 @@ function terminal(rows){
  return shape;
 }
 function broadcast(rows){
- const shape=model(),{quad,frustum}=shape;
- const view=composite(rows.map(([a,b,c,d,e,f])=>[a,b,0,c,d,0,e,f,0]),3);
+ const shape=model(),{quad,frustum}=shape,compact=rows[0].length===4;
+ const view=composite(rows.map(row=>{
+  const [a,b,c,d,e,f]=compact?[0,0,...row]:row;
+  return [a,b,0,c,d,0,e,f,0];
+ }),3);
  const {front}=facade(view,80,184),back=(x,y,h)=>front(-32-x,-y,h);
  for(const [z,Z,w,W] of [[0,14,27,27],[14,17,27,24],[17,27,24,23],[27,36,23,15]]){
   const reverse=(x,y,h)=>front(-x,32-y,h);
   frustum(0,16,w,z,0,16,W,Z,[reverse,front,front,reverse],front);
  }
  frustum(-16,0,14,27,-16,0,14,112,[back,front,front,back]);
+ if(compact)frustum(-16,0,16,42,-16,0,18,50,[159,156,155,158],154);
  for(const s of [-1,1]){
-  const pt=(x,y,z)=>[x*s-16,y*s,z],paint=s>0?front:back;
+  const pt=(x,y,z)=>[x*s-16,compact?Math.max(-16,y*s):y*s,z],paint=s>0?front:back;
   quad(pt(-15,33,110),pt(15,33,110),pt(15,33,114),pt(-15,33,114),159);
   quad(pt(-15,0,114),pt(15,0,114),pt(15,33,114),pt(-15,33,114),paint);
   quad(pt(15,-33,110),pt(15,33,110),pt(15,33,114),pt(15,-33,114),158);
@@ -373,6 +391,7 @@ function broadcast(rows){
  }
  frustum(-16,0,15,114,-16,0,15,132,[back,front,front,back],front);
  frustum(-16,0,4,132,-16,0,3,136,20,17);
+ if(compact)for(let i=1;i<shape.vertices.length;i+=8)shape.vertices[i]-=16;
  return shape;
 }
 function coolingStack(rows){
@@ -642,7 +661,7 @@ function serviceRoof([[t]]){
 // mullions and glazing, including both exposures of the dusk palette.
 function storey([[t]]){
  const shape=model(),{quad}=shape;
- const roof=[141,153,158,164,167,898,901,907].includes(t);
+ const roof=[141,151,153,158,164,167,890,891,892,898,901,902,903,907].includes(t);
  const [low,high,width]=t===140?[0,16,6]:t===158?[4,14,15]:t===901?[4,14,13]:
   t===141?[0,15,2]:t===907?[0,10,15]:t===908?[6,16,15]:[2,14,14];
  for(let k=0;k<4;k++){
@@ -712,25 +731,32 @@ function trestle([[t]]){
 const singles=new Map([[144,littleRoof],[145,littleRoof],[160,littleRoof],[896,littleRoof],[897,littleRoof],[899,octagon],[900,cornerBays],[206,louvers]]);
 for(const t of [197,198,199,200,203,204,208])singles.set(t,fortress);
 for(const t of [201,202,205,207])singles.set(t,serviceRoof);
-for(const t of [140,141,148,149,150,153,154,158,164,165,166,167,898,901,907,908])singles.set(t,storey);
+for(const t of [140,141,148,149,150,151,153,154,158,164,165,166,167,890,891,892,893,894,895,898,901,902,903,907,908])singles.set(t,storey);
 for(const t of [143,161])singles.set(t,cornerOffice);
 for(const t of [155,162,163,168])singles.set(t,officeBase);
 for(const t of [904,905,906])singles.set(t,trestle);
-const galleryTiles=[[911,909,925,913],[912,910,924,926],[916,914,928,918],[917,915,927,929]];
+const galleryTiles=[[911,909,925,913],[912,910,924,926],[916,914,928,918],[917,915,927,929],
+ [921,919,931,923],[922,920,930,932]];
 for(const t of galleryTiles.flat())singles.set(t,gallery);
 for(let p=10000;p<layout.length;p++){
  const t=layout[p];if(!t||replaced.has(p))continue;
  if(singles.has(t))rebuild(p,1,1,1,singles.get(t));
  if(t===889&&[888,887,886,885,884].every((v,j)=>layout[p+10000*(j+1)]===v))rebuild(p,1,1,6,greenSpire);
- if(t===257&&[258,255,256,253,254].every((v,j)=>layout[p+[1,100,101,200,201][j]]===v))rebuild(p-20000,2,3,3,warehouse);
+ if(t===257&&layout[p+1]===258){
+  let q=p+100;
+  while(layout[q]===255&&layout[q+1]===256)q+=100;
+  if(layout[q]===253&&layout[q+1]===254)rebuild(p-20000,2,1+(q-p)/100,3,warehouse);
+ }
  if(t===234&&layout[p+1]===235&&layout[p+100]===233&&layout[p+101]===236)rebuild(p-10000,2,2,2,skylights);
  if(t===417&&layout[p+1]===416&&layout[p+100]===415&&layout[p+101]===414&&layout[p-70000]===441)rebuild(p-70000,2,2,8,goldSpire);
- if(t===365&&layout[p+2]===278&&layout[p+20001]===268&&layout[p+20101]===267)rebuild(p,3,2,3,whiteHall,v=>debris(v)||v>=267&&v<=278);
  if(t===364&&layout[p+2]===313&&layout[p+20001]===301&&layout[p+20201]===299)rebuild(p,3,3,3,smallHangar,v=>debris(v)||v>=299&&v<=313);
  if(t===365&&layout[p+3]===823&&layout[p+30000]===782&&layout[p+40203]===793)rebuild(p,4,4,5,largeHangar,v=>debris(v)||v>=782&&v<=823);
  if(t===359&&layout[p+2]===287&&layout[p+10101]===281)rebuild(p,3,2,2,steppedHall,v=>debris(v)||v>=280&&v<=287);
- if(t===350&&layout[p+3]===353&&layout[p+20000]===340)rebuild(p,4,3,3,terminal,v=>v>=340&&v<=357);
- if(t===612&&layout[p-10000]===614&&layout[p-10100]===615)rebuild(p-80100,2,3,9,broadcast,v=>debris(v)||v>=612&&v<=631);
+ if(t===340&&layout[p+3]===343&&layout[p-19997]===353)rebuild(p-20000,4,3,3,terminal,v=>v>=340&&v<=357);
+ if(t===612&&layout[p-10000]===614){
+  const rear=layout[p-10100]===615?1:0;
+  rebuild(p-80000-100*rear,2,2+rear,9,broadcast,v=>debris(v)||v>=612&&v<=631);
+ }
  if(t===706&&layout[p+100]===705&&layout[p+60000]===716)rebuild(p,1,2,7,coolingStack);
  if(t===694&&layout[p+201]===686&&layout[p+301]===684){
   let n=4;while(layout[p+100*n+1]===684)n++;
@@ -747,6 +773,8 @@ for(let p=10000;p<layout.length;p++){
   return shape;
  });
  if(t===654&&layout[p+1]===635&&layout[p+10000]===640&&layout[p+10001]===637)rebuild(p,2,1,2,glassPlinth);
+ if(t===634&&!layout[p+10000]&&layout[p+10001]===638&&layout[p+10002]===636)
+  rebuild(p,3,1,2,glassBase,v=>v>=632&&v<=638);
  if(t===639&&layout[p+1]===638&&layout[p+2]===636){
   if(layout[p-10000]===634)rebuild(p-10000,3,1,2,glassBase);
   else if(!layout[p-10000]&&layout[p-9999]===633&&layout[p-9998]===632){
@@ -917,15 +945,42 @@ function storefront([[t]]){
  }
  return shape;
 }
-function sunBeds(){
+// Read from the copper edge back towards the glass. Adjacent beds can touch
+// on any side, and a short inset can end without the row of backing posts.
+function rebuildBed(p){
+ const x=p%100,y=Math.floor(p/100)%100;
+ let n=2;
+ while(x+n<=100&&layout[p+n-1]===247)n++;
+ if(x+n>100||layout[p+n-1]!==248)return;
+ function row(q,left,middle,right){
+  if(layout[q]!==left||layout[q+n-1]!==right)return false;
+  for(let i=1;i<n-1;i++)if(layout[q+i]!==middle)return false;
+  return true;
+ }
+ if(!row(p+10000,0,0,0))return;
+ let m=1;
+ while(m<=y&&layout[p-100*m]===249){
+  const q=p-100*m;
+  if(!row(q,249,250,251)||!row(q+10000,243,242,240))return;
+  m++;
+ }
+ if(m===1)return;
+ const back=p-100*m;
+ const posts=m<=y&&row(back,364,363,252)&&row(back+10000,244,245,241);
+ if(posts)m++;
+ else if(m<=y&&(!row(back,0,0,0)||!row(back+10000,0,0,0)))return;
+ rebuild(p-100*(m-1),n,m,2,()=>sunBeds(n,m,posts),(t,z)=>!z||t!==0);
+}
+function sunBeds(n,m,posts){
  const shape=model(),{quad}=shape;
- // The six copper bubbles are painted into a flat bed in the mask.
- const profile=[[-48,0],[-48,16],[-22,16],[-20,15],[-8,15],[-5,8],[48,8],[48,0]];
- extrusion(shape,-48,48,profile,[75,bedding,140,bedding,73,bedding,141],bedding);
- for(const x of [-16,16])quad([x-1,-5,8.1],[x+1,-5,8.1],[x+1,41,8.1],[x-1,41,8.1],74);
- for(const y of [-4,20,41])quad([-47,y,8.1],[47,y,8.1],[47,y+1,8.1],[-47,y+1,8.1],73);
+ const w=n*16,d=m*16;
+ const lip=posts?[[d-70,16],[d-68,15],[d-56,15],[d-53,8]]:[[d-55,16],[d-54,15],[d-53,15],[d-51,8]];
+ const profile=[[-d,0],[-d,16],...lip,[d,8],[d,0]];
+ extrusion(shape,-w,w,profile,[75,bedding,140,bedding,73,bedding,141],bedding);
+ for(let x=32-w;x<w;x+=32)quad([x-1,d-53,8.1],[x+1,d-53,8.1],[x+1,d-7,8.1],[x-1,d-7,8.1],74);
+ for(const y of [d-52,d-28,d-7])quad([1-w,y,8.1],[w-1,y,8.1],[w-1,y+1,8.1],[1-w,y+1,8.1],73);
  const copper=tilePaint(247);
- for(const x of [-32,0,32])for(const y of [8,32]){
+ for(let x=16-w;x<w;x+=32)for(const y of [d-40,d-16]){
   const point=(i,j)=>{
    const a=i*Math.PI/8,b=j*Math.PI/10,r=9*Math.cos(b);
    return [x+r*Math.cos(a),y+r*Math.sin(a),8+7*Math.sin(b)];
@@ -935,10 +990,13 @@ function sunBeds(){
    quad(point(i,j),point(i+1,j),point(i+1,j+1),point(i,j+1),paint);
   }
  }
- const roof=[[-32,15],[-32,21],[-30,25],[-26,28],[-22,28],[-18,25],[-16,21],[-16,15]];
- extrusion(shape,-38,38,roof,[228,226,225,224,225,226,68],68);
- for(let x=-38;x<38;x+=7.5)extrusion(shape,x,x+1,roof.map(([y,z])=>[y,z+.35]),68,69);
- for(const x of [-41,41])shape.frustum(x,-30,5,16,x,-30,3,26,[74,73,68,69],67);
+ for(let y=-d+(posts?24:8);y<=d-56;y+=32){
+  const roof=[[y-8,15],[y-8,21],[y-6,25],[y-2,28],[y+2,28],[y+6,25],[y+8,21],[y+8,15]];
+  extrusion(shape,10-w,w-10,roof,[228,226,225,224,225,226,68],68);
+  const rib=roof.map(([v,z])=>[v,z+.35]);
+  for(let x=10-w;x<=w-11;x+=7.5)extrusion(shape,x,x+1,rib,68,69);
+ }
+ if(posts)for(const x of [7-w,w-7])shape.frustum(x,18-d,5,16,x,18-d,3,26,[74,73,68,69],67);
  return shape;
 }
 // Sweep the straight section and both round ends together so the glazing
@@ -962,9 +1020,11 @@ function concourse(){
  capsule(shape,-32,32,16,[28,29.5],[187],whiteRoof);
  return shape;
 }
-function works(){
+function works(rows){
  const shape=model(),{frustum,quad}=shape;
  capsule(shape,-32,8,15,[80,86,91,95,98],[27,11,10,25],steelRoof);
+ const extra=16*(rows.length-7);
+ for(let z=98;z<98+extra;z+=16) capsule(shape,-32,8,15,[z,z+12,z+16],[27,25],steelRoof);
  // Two inclined braces connect the lower machinery to the overhang.
  extrusion(shape,-47,46,[[-14,69],[-14,78],[-8,80],[8,80],[14,78],[14,69]],[27,25,steelRoof,25,27],26);
  frustum(-32,0,14,0,-32,0,12,69,[147,26,27,146],steelRoof);
@@ -981,13 +1041,13 @@ function works(){
  const path=[[-43,18,0],[-43,26,0],[-41,30,.75],[-37,32,Math.PI/2],[-1,32,Math.PI/2],[3,30,2.39],[5,26,Math.PI],[5,18,Math.PI]];
  const pipe=([x,z,a],j)=>{
   const b=j*Math.PI/6;
-  return [x-3*Math.cos(a)*Math.cos(b),-5+3*Math.sin(b),80+z+3*Math.sin(a)*Math.cos(b)];
+  return [x-3*Math.cos(a)*Math.cos(b),-5+3*Math.sin(b),80+extra+z+3*Math.sin(a)*Math.cos(b)];
  };
  for(let i=1;i<path.length;i++)for(let j=0;j<12;j++){
   const a=path[i-1],b=path[i];
   quad(pipe(a,j),pipe(b,j),pipe(b,j+1),pipe(a,j+1),[55,105,106,107,108,109,110,109,108,107,106,104][j]);
  }
- for(const x of [-43,5])frustum(x,-5,4,98,x,-5,4,100,146,27);
+ for(const x of [-43,5])frustum(x,-5,4,98+extra,x,-5,4,100+extra,146,27);
  return shape;
 }
 function redBays(){
@@ -1124,11 +1184,20 @@ for(let p=10000;p<layout.length;p++){
   const shape=model(),s=t===498?1:-1;
   shape.frustum(s*14,0,14,0,-s*8,0,5,12,27,steelRoof);return shape;
  });
- if(t===244&&layout[p+101]===242&&layout[p-9798]===248)rebuild(p-10000,3,3,2,sunBeds,v=>debris(v)||v>=240&&v<=252);
+ if(t===246)rebuildBed(p);
+ if(t===365&&layout[p+2]===278){
+  let q=p+10000;
+  while(layout[q]===270&&layout[q+102]===273)q+=10000;
+  if(layout[q+1]===268&&layout[q+101]===267)rebuild(p,3,2,1+(q-p)/10000,whiteHall,v=>debris(v)||v>=267&&v<=278);
+ }
  if(t===232&&layout[p+2]===231&&layout[p+10001]===227)rebuild(p,3,1,2,concourse,v=>v>=227&&v<=232);
- if(t===401&&layout[p+1]===402&&layout[p+10001]===399&&layout[p-50000]===470)
-  rebuild(p-50000,3,1,7,works,v=>v>=398&&v<=412||v>=468&&v<=473);
- if(t===319&&layout[p+301]===320)rebuild(p-20001,3,4,3,redBays,v=>v>=314&&v<=339&&!props[3*v]);
+ if(t===401&&layout[p+1]===402&&layout[p+10001]===399&&layout[p-50000]===470){
+  let h=7;
+  while(layout[p+10000*(h-5)]===398)h++;
+  rebuild(p-50000,3,1,h,works,v=>v>=398&&v<=412||v>=468&&v<=473);
+ }
+ if(t===336&&layout[p+10001]===331&&layout[p+20301]===320)
+  rebuild(p-1,3,4,3,redBays,v=>v===363||v>=314&&v<=339&&!props[3*v]);
  if(t===781&&layout[p+497]===770&&layout[p+40299]===751)
   rebuild(p-4,5,7,5,senateBase,(v,z)=>v>=751&&v<=781&&v!==776||z===0&&debris(v));
  if(t===719&&layout[p+2]===721&&layout[p-49898]===749)rebuild(p-50100,3,3,6,terraces,v=>debris(v)||v>=719&&v<=750);

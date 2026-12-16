@@ -1,5 +1,6 @@
 // Alpha keeps the unmodified projection available for comparison.
-const atlasWidth=32*80, atlasHeight=4096;
+// The 32-column sprite grid shares the private atlas with wider facade sheets.
+const atlasWidth=4096, atlasHeight=4096;
 function paint(swatches=colors){
  const pixels=new Uint32Array(atlasWidth*atlasHeight), palette=new Uint32Array(256);
  for(let i=1;i<256;i++)palette[i]=swatches[3*i]|swatches[3*i+1]<<8|swatches[3*i+2]<<16;
@@ -155,62 +156,20 @@ function opposite(index,axis,d,u,v,w,h){
 }
 const chunks=[], height=new Uint8Array(3200*3200);
 const roofs=[], replaced=new Set();
-// Some round roofs are little more than disconnected strips of hit geometry. Infer a
-// solid of revolution only if the upper sprite silhouette supports that symmetry.
-function roof(x0,x1,y0,y1){
- const parts=[];
- for(let z=9;z>0;z--)for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-  const p=x+100*y+10000*z,t=layout[p];
-  if(t&&!props[t*3]&&props[t*3+2])parts.push({x,y,z,t,p});
- }
- if(!parts.length||parts[0].z<4)return;
- const top=parts[0].z,upper=parts.filter(a=>a.z>=top-2);
- if(upper.length<9)return;
- let solids=0;
- for(const {t} of upper)for(let j=0;j<16384;j++)if(occupied(t,j))solids++;
- if(solids>upper.length*3200)return;
- const xMin=Math.min(...upper.map(a=>a.x)),yMin=Math.min(...upper.map(a=>a.y));
- const image=new Uint8Array(256*256),base=16*(top+1),slot=roofs.length;
- function stamp({x,y,z,t}){
-  const left=96+32*(x-xMin-y+yMin),start=16*(top-z+x-xMin+y-yMin);
+// Compose the dome in its own 4x4 frame. Nearby tube stops and the number
+// of courses below the rim must not move the axis or contribute any paint.
+function domePaint(rows){
+ const image=new Uint8Array(256*256),slot=roofs.length;
+ rows.slice(-4).forEach((row,z)=>row.forEach((t,i)=>{
+  if(!t)return;
+  const x=i%4,y=i>>2,left=96+32*(x-y),start=16*(5-z+x+y)-32;
   for(let v=0;v<49;v++)for(let u=0;u<65;u++){
    const index=art[t*3185+v*65+u];
    if(index&&left+u>=0&&left+u<256&&start+v>=0&&start+v<256)image[(start+v)*256+left+u]=index;
   }
- }
- upper.reverse().forEach(stamp);
- const crest=new Int16Array(256).fill(256);
- for(let i=0;i<image.length;i++)if(image[i]&&crest[i%256]===256)crest[i%256]=i>>8;
- const left=crest.findIndex(v=>v<256),right=crest.findLastIndex(v=>v<256);
- const mid=Math.round((left+right+1)/2),radius=Math.floor((right-left-2)/Math.sqrt(8));
- if(radius<32||radius>64||slot>=10||Math.abs(mid-128)>16)return;
- let error=0;
- for(let i=1;i<radius;i++)error+=Math.abs(crest[mid-i]-crest[mid+i]);
- if(error/radius>5||crest[mid+radius]<crest[mid]+8)return;
- const cx=xMin*32+radius+(mid-128)/2,cy=yMin*32+radius-(mid-128)/2;
- const origin=base+radius,floor=base-64;
- const cluster=parts.filter(a=>a.z>=top-2||(Math.abs(a.x*32+16-cx)<=radius+16&&Math.abs(a.y*32+16-cy)<=radius+16));
- image.fill(0);cluster.reverse().forEach(stamp);
- // Fit an ellipsoid to the sprite's crest. Its apparent height includes the
- // foreshortened horizontal radius, so the actual apex sits below the crest.
- const rim=clamp(origin-(crest[left]+crest[right])/2,floor,origin-crest[mid]-radius*Math.SQRT1_2);
- const rise=Math.sqrt(Math.max(0,(origin-rim-crest[mid])**2-radius*radius/2));
- const shape=model();
- function skin(x,y,z){
-  // Reflect the visible half across the diameter for the missing rear view.
-  return [slot*256+mid+x-y,1920+origin-z+Math.abs(x+y)/2];
- }
- function point(i,j){
-  const theta=i*Math.PI/48,phi=Math.max(0,j)*Math.PI/48;
-  const r=radius*Math.cos(phi);
-  return [r*Math.cos(theta),r*Math.sin(theta),j<0?floor:rim+rise*Math.sin(phi)];
- }
- for(let i=0;i<96;i++)for(let j=-1;j<24;j++){
-  shape.quad(point(i,j),point(i+1,j),point(i+1,j+1),point(i,j+1),skin);
- }
- const dome={shape,x:cx,y:cy,z:0,k:0,radius};instances.push(dome);
- for(const a of cluster)if(a.z*16>=floor){replaced.add(a.p);modules.set(a.p,dome)}
+ }));
  roofs.push({image,slot});
+ return (u,v)=>[slot*256+u,1920+v];
 }
 /*modules*/
 function mesh(){

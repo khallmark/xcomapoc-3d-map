@@ -32,6 +32,78 @@ assert.equal(slow.ticks,1728);
 assert.equal(slow.bike.z,184);
 assert.deepEqual(slow.actors,fast.actors);
 
+// Start from occupied building cells, not the subset found inside parcel bounds.
+function checkBuildings(number,{layout,isPart,footprints,modules,replaced,instances,rectangles,detailData,views,ids}){
+ const models=new Set(instances),exposed=new Set(),beds=new Set(),checked=new Set();
+ for(let i=0;i<rectangles.length;i+=8){
+  const z=rectangles[i+2];
+  if(z<16||z>=32)exposed.add(rectangles[i]+100*rectangles[i+1]+10000*(z%16));
+ }
+ let modeled=0,outside=0;
+ for(let p=10000;p<layout.length;p++){
+  if(!isPart(p))continue;
+  const owner=modules.get(p),lot=footprints[p%10000],t=layout[p];
+  const x=p%100*32+16,y=Math.floor(p/100)%100*32+16,z=Math.floor(p/10000)*16;
+  assert(replaced.has(p)&&models.has(owner)&&owner.n&&!exposed.has(p),
+   `map ${number}: missing or overlapping model for CITY ${t} at ${p}`);
+  assert(Math.hypot(owner.x-x,owner.y-y)<=owner.radius,`map ${number}: misplaced building at ${p}`);
+  if(!checked.has(owner.shape)){
+   checked.add(owner.shape);
+   const v=owner.shape.vertices;
+   // Above the composite sheets, each padded 80x64 cell needs a paint source.
+   for(let i=0;i<v.length;i+=8)if(v[i+5]<1920){
+    const source=Math.floor(v[i+4]/80)+32*Math.floor(v[i+5]/64);
+    assert(ids.has(source),`map ${number}: missing paint ${source} at ${p}`);
+   }
+  }
+  modeled++;
+  if(!lot)outside++;
+  if(t===195||t===196||t>=884&&t<=889){
+   assert.deepEqual([owner.x,owner.y],[x,y],`map ${number}: tower axis shifted at ${p}`);
+   assert(owner.low<=z&&owner.high>=z+(t===195?8:16),`map ${number}: tower gap at ${p}`);
+  }
+  if(t===393||t===397){
+   assert.equal(owner,modules.get(p+300),`map ${number}: split garden at ${p}`);
+   if(t===393)assert.equal(owner,modules.get(p+30200),`map ${number}: missing garden arch at ${p}`);
+  }
+  if(t===824){
+   let top=p+10000;
+   while(layout[top]===835)top+=10000;
+   assert.equal(layout[top+30000],868);
+   assert.equal(owner,modules.get(top+30000),`map ${number}: split dome at ${p}`);
+   assert.deepEqual([owner.x,owner.y,owner.low],[x-16,y-48,z]);
+   assert(owner.high>16*Math.floor((top+20000)/10000));
+  }
+  if(t===441){
+   const base=modules.get(p-10000);
+   assert(base&&base.low===owner.low-16,`map ${number}: disconnected spire at ${p}`);
+   assert.deepEqual([base.x,base.y],[owner.x,owner.y]);
+   assert(base.shape.vertices.some((x,i,v)=>i%8===0&&x===0&&v[i+1]===0&&v[i+2]===16));
+  }
+  if(t<240||t>252)continue;
+  beds.add(owner);
+  // A tube can pass over a bed. Inspect its own vertices, not the skyline.
+  const vertex=(u,v,h)=>{
+   for(let i=owner.first*8;i<(owner.first+owner.n)*8;i+=8){
+    if(detailData[i]===u&&detailData[i+1]===v&&detailData[i+2]===h)return true;
+   }
+   return false;
+  };
+  if(t>=246&&t<=248)for(const dy of [-24,0]){
+   assert(vertex(x,y+dy,z+15)&&vertex(x+9,y+dy,z+8),`map ${number}: missing copper cap at ${p}`);
+  }
+  if(t===243||t===240){
+   const center=y-(modules.get(p-100)===owner?24:8);
+   assert(vertex(x+(t===243?-6:6),center+2,z+12),`map ${number}: missing glazing at ${p}`);
+  }
+ }
+ console.log({number,modeled,outside,beds:beds.size});
+ assert.equal(modeled,[4527,6075,5859,6496,9421][number-1],`map ${number}: building census changed`);
+ assert.equal(beds.size,layout.filter(t=>t===246).length,'one assembly per copper bed');
+ const [x,y,,width,depth]=views[50];
+ assert([...beds].some(b=>Math.hypot(x-b.x,y-b.y)<Math.min(width,depth)/2),'Copper domes landmark misses the beds');
+}
+
 const load=loadModel(process.argv[2]??'build/city-explorer/index.html');
 function checkBuildingPaint({patterns,stations,seen,modules,layout,atlasHeight,materials}){
  for(const [c,{image}] of materials)assert(!image.includes(0)&&image.some(p=>p!==image[0]),`empty or solid material ${c}`);
@@ -44,6 +116,7 @@ function checkBuildingPaint({patterns,stations,seen,modules,layout,atlasHeight,m
 for(let number=2;number<=5;number++){
  const city=await load(number);
  checkBuildingPaint(city);
+ checkBuildings(number,city);
  const {layout,lots,views,modules,detailData,detailHeight,paint,atlasWidth,atlasHeight}=city;
  const [n,x,y]=[[78,1040,1648],[84,176,1616],[96,2064,1232],[109,2224,1104]][number-2];
  if(lots.length!==n||views[1][0]!==x||views[1][1]!==y||!modules.has(layout.indexOf(781))||
@@ -53,6 +126,7 @@ for(let number=2;number<=5;number++){
 }
 const scene=await load(1);
 checkBuildingPaint(scene);
+checkBuildings(1,scene);
 // Sample the Novice cross-tower reference at native sprite resolution.
 // Check visible colors, not their positions in the remapped palette.
 const picture=await scene.loadSprites();

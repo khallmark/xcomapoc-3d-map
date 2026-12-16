@@ -314,10 +314,10 @@ for(let p=0;p<layout.length;p++)if(layout[p]===908){
  if(recipe.every((t,i)=>layout[p+i*10000]===t))raised.push(place(homes[+tall],p,0,7));
 }
 
-for(const lot of lots)roof(...lot);
-
 // Reuse the padded sprite cells rather than allocating new composite sheets.
 function tilePaint(t){
+ // A shared material can come from a variant absent from this city's layout.
+ ids.add(t);
  return (x,y,z)=>[80*(t%32)+40+x-y,64*(t>>5)+40+(x+y)/2-z];
 }
 // Unskew the four-pixel rib in sprite 52. Pad vertically against grass bleed
@@ -547,5 +547,6 @@ for(let p=0;p<layout.length;p++){
 }
 
 /*buildings*/
+/*districts*/
 /*vegetation*/
 /*transit*/
