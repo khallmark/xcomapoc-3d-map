@@ -177,8 +177,8 @@ for (const {id, count} of sets) {
         }
     }
     // Each two-cell Office bench must meet its other half with the same
-    // seat and backrest section.
-    if (id==='06OFFICE') for (const [a,b,axis] of [[11,12,1],[13,14,1],[15,16,0]]) {
+    // seat and backrest section. 11+12 stand 4.5 units back to match art.
+    if (id==='06OFFICE') for (const [a,b,axis,at] of [[11,12,1,19.5],[13,14,1,24],[15,16,0,24]]) {
         const edge=(n,at)=>{
             const {start,count}=pack.meshes[pack.parts[768+n][1]];
             const points=new Set();
@@ -187,11 +187,13 @@ for (const {id, count} of sets) {
             }
             return points;
         };
-        const join=edge(a,24);
+        const join=edge(a,at);
         assert(join.size>2);
-        assert.deepEqual(edge(b,0),join,`06F${a}: open bench seam`);
+        assert.deepEqual(edge(b,at-24),join,`06F${a}: open bench seam`);
     }
     parts += Object.values(pack.parts).filter(([,index]) => index>=pack.shapes.length).length;
+    // The Church reuses the Office bench art, so find it by tag.
+    const backBench=new Set(Object.values(pack.parts).filter(p=>p[3]==='06F11' || p[3]==='06F12').map(p=>pack.meshes[p[1]].start));
     for (const {start,count,texture,field,effect} of models) {
         const {width,height,sprite}=texture ?? {width:49,height:65};
         assert.equal(count % (texture ? 3 : 6),0);
@@ -212,7 +214,10 @@ for (const {id, count} of sets) {
                 assert(Math.min(x,y)>= (z===20 ? -7.03 : -10.22));
                 if (z!==20) assert(Math.min(x,y)<=-4.5);
                 assert(Math.max(x,y)>=0 && Math.max(x,y)<=24);
-            } else assert(x>=0 && x<=24 && y>=0 && y<=24 && z>=0 && z<=20, `${id} outside tile: ${x},${y},${z}`);
+            } else {
+                const low=backBench.has(start) ? -4.5 : 0;
+                assert(x>=low && x<=24 && y>=low && y<=24 && z>=0 && z<=20, `${id} outside tile: ${x},${y},${z}`);
+            }
             if (u<0) {
                 assert(!texture && Number.isInteger(u) && u>=-255 && Number.isInteger(v) && v>=-4 && v<=0, `${id} invalid swatch`);
                 const pixel=(-8*u+4)*4;
