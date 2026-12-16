@@ -1,7 +1,15 @@
-const response=await fetch(`city-${number}.bin`);
-if(!response.ok)throw Error('Map unavailable. Reload the page or choose a different city.');
-const stream=response.body.pipeThrough(new DecompressionStream('gzip'));
-const {surface,instances,outside,views}=decodeScene(await new Response(stream).arrayBuffer());
+async function fetchScene(name){
+ const response=await fetch(`${name}-${number}.bin`);
+ if(!response.ok)throw Error('Map unavailable. Reload the page or choose a different city.');
+ const stream=response.body.pipeThrough(new DecompressionStream('gzip'));
+ return new Response(stream).arrayBuffer();
+}
+async function loadSprites(){
+ const image=new Uint8Array(await fetchScene('sprites'));
+ if(image.length!==2048+6400*3360)throw Error('Incomplete sprite image');
+ return image;
+}
+const {surface,instances,outside,views}=decodeScene(await fetchScene('city'));
 const atlasWidth=4096,atlasHeight=surface.length/atlasWidth;
 const colors=12,evening=0;
 function paint(shift=colors){

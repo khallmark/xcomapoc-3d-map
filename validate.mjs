@@ -53,6 +53,18 @@ for(let number=2;number<=5;number++){
 }
 const scene=await load(1);
 checkBuildingPaint(scene);
+// Sample the Novice cross-tower reference at native sprite resolution.
+// Check visible colors, not their positions in the remapped palette.
+const picture=await scene.loadSprites();
+assert.equal(picture.length,2048+6400*3360);
+assert.equal(picture[2048],0);
+for(const [x,y,index] of [[2737,1768,145],[2730,1641,27],[2647,1622,47],[2720,1849,16]]){
+ const slot=picture[2048+6400*y+x];
+ for(const [i,palette] of [scene.colors,scene.evening].entries()){
+  const offset=i*1024+4*slot;
+  assert.deepEqual([...picture.subarray(offset,offset+4)],[...palette.subarray(3*index,3*index+3),255]);
+ }
+}
 const {lots,materials,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
  patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
  tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs}=scene;
