@@ -278,7 +278,7 @@ try {
     });
     // Without a link, open on the police lift close-up from the city study.
     const lift = !location.hash || location.hash.startsWith('#02/13/');
-    await load(lift ? '13' : initialLayout, lift ? 1 : Number(initialFloor));
+    await load(lift ? '13' : initialLayout, lift ? Number(initialFloor) || 1 : Number(initialFloor));
     liftView = lift;
     if (lift) closeUp();
     if(location.search.includes('bench'))window.renderStudy=(spill,time)=>gpu.draw({...camera,spill},time);

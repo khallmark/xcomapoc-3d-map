@@ -549,6 +549,8 @@ void main(){
         // Cache the response in opaque alpha. The lower half remains reserved for empty space.
         vec3 delta=(source.xyz-world)*vec3(1.,1.,1.633);
         float fall=1.-smoothstep(12.,153.,length(delta));
+        // Floors and ceilings stop the spill.
+        fall*=smoothstep(-15.,-12.,world.z-source.z)*(1.-smoothstep(5.,8.,world.z-source.z));
         float incidence=max(0.,dot(shadingNormal,normalize(delta)));
         color.a=(128.+127.*fall*fall*(.15+.85*incidence))/255.;
     }
@@ -585,10 +587,11 @@ uniform vec3 center;
 ${viewMath}
 ${weatherNoise}
 uniform highp sampler2D image, normals, sceneDepth;
+uniform highp sampler3D windows;
 uniform vec3 light, flashColor, fogColor, skyColor;
 uniform vec4 flash;
 uniform vec2 fog;
-uniform float time, rain, front, shelter;
+uniform float time, rain, front;
 uniform int profile, steps;
 uniform bool weather;
 out vec4 color;
@@ -676,8 +679,11 @@ void main() {
             float dist=length(toward*vec3(1.,1.,1.633));
             float close=1./(1.+dist*dist/4900.);
             float facing=max(0.,dot(n,normalize(toward)));
-            // Rooms catch only what spills through their openings.
-            float lit=flash.w*(sky*(.3+1.4*close*facing)+(1.-sky)*(shelter+.3*close*facing));
+            // Rooms catch the flash only near glazing in an outside wall.
+            vec3 cellPos=(world+n*2.)/vec3(24.,24.,20.)/vec3(textureSize(windows,0));
+            vec2 glazing=texture(windows,cellPos).rg;
+            float pane=profile==4 ? glazing.r : max(glazing.r,glazing.g);
+            float lit=flash.w*(sky*(.3+1.4*close*facing)+(1.-sky)*pane*(.3+.9*close));
             rgb+=flashColor*lit*(.1+rgb);
         }
     }
@@ -686,7 +692,7 @@ void main() {
         // Ground mist outdoors; spores drift through alien rooms as well.
         float open=n4==vec4(0.) ? 1. : n4.b;
         haze+=fog.y*exp(-max(0.,world.z)/26.)*(profile==2 ? .6+.8*noise(world.xy*.011+vec2(time*.05,time*.031)) : open);
-        rgb=mix(rgb,fogColor+flashColor*flash.w*.15,clamp(haze,0.,.75));
+        rgb=mix(rgb,fogColor+flashColor*flash.w*(profile==4 ? 0. : .15),clamp(haze,0.,.75));
     }
     color.rgb=rgb;
 }`;
@@ -823,11 +829,11 @@ export function renderer(canvas) {
         ['source','skyDepth','relit','profile','passView','skyLight','roomLight','keyLight','night','wet','glow']);
     const flux = link(fluxFragment,fluxVertex);
     const composite = link(compositeFragment, fullScreen, ['image','normals','sceneDepth','light','flashColor','fogColor',
-        'skyColor','flash','fog','time','rain','front','profile','steps','weather','viewport','shelter']);
+        'skyColor','flash','fog','time','rain','front','profile','steps','weather','viewport','windows']);
     const rain = link(rainFragment, rainVertex, ['skyDepth','time','cut','top','area','pixel','wind','tint']);
     const bolt = link(boltFragment, boltVertex, ['pixel','tint']);
     gl.useProgram(composite.program);
-    for (const [name, unit] of [['image',2],['normals',3],['sceneDepth',4]]) gl.uniform1i(composite[name], unit);
+    for (const [name, unit] of [['image',2],['normals',3],['sceneDepth',4],['windows',7]]) gl.uniform1i(composite[name], unit);
     gl.useProgram(rain.program);
     gl.uniform1i(rain.skyDepth, 6);
     gl.useProgram(caster.program);
@@ -862,7 +868,9 @@ export function renderer(canvas) {
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     }
     const materials = gl.createTexture();
+    let atlasPixels;
     function setAtlas({vertices: data, atlas}) {
+        atlasPixels = atlas;
         upload(vertices, data);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
         gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
@@ -909,7 +917,7 @@ export function renderer(canvas) {
         gl.enable(gl.POLYGON_OFFSET_FILL);
         gl.polygonOffset(1, 2);
         gl.bindBuffer(gl.ARRAY_BUFFER, instances);
-        drawParts(caster, map.size[2], false, map.batches);
+        drawParts(caster, map.size[2], false, parts);
         gl.disable(gl.POLYGON_OFFSET_FILL);
         gl.uniform1i(caster.overhead, false);
         gl.bindTexture(gl.TEXTURE_2D, skyTexture);
@@ -985,11 +993,112 @@ export function renderer(canvas) {
     }
     gl.bindVertexArray(null);
 
-    let map, shadowKey, solid, glass, lifts, savedView, tops, hull, skyReady;
+    let map, shadowKey, solid, glass, lifts, parts, cells, savedView, tops, hull, skyReady;
+    // Each lift shaft gets a solid pad on every floor it passes through,
+    // in place of the see-through glazing that the sprites draw there.
+    function landings(scene) {
+        const [w, h, d] = scene.size, n = w*h;
+        const ground = new Uint8Array(n*d), glazed = new Uint8Array(n*d);
+        const each = (batch, f) => {
+            for (let i = batch.offset/2; i < batch.offset/2+4*batch.copies; i += 4) f(scene.instances.subarray(i, i+4));
+        };
+        for (const b of scene.batches) each(b, ([x, y, z, c]) => {
+            if (b.glass) glazed[x+y*w+z*n] = 1;
+            else if ((c&3) === 0) ground[x+y*w+z*n] = 1;
+        });
+        const pads = [], shaft = new Set();
+        for (const b of scene.batches) if (b.effect === 'lift') each(b, ([x0, y0, z0]) => {
+            const foot = [], ring = [];
+            for (let y = y0-1; y <= y0+2; y++) for (let x = x0-1; x <= x0+2; x++) {
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                (x >= x0 && x <= x0+1 && y >= y0 && y <= y0+1 ? foot : ring).push(x+y*w);
+            }
+            for (let z = z0+1; z < d; z++) {
+                const glassUp = foot.some(i => glazed[i+z*n] || glazed[i+1+z*n] || glazed[i+w+z*n]);
+                const hole = !foot.some(i => ground[i+z*n]) && ring.some(i => ground[i+z*n]);
+                if (!glassUp && !hole) break;
+                pads.push({batch: b, x: x0, y: y0, z});
+                for (let y = y0; y <= y0+2; y++) for (let x = x0; x <= x0+2; x++) shaft.add(x+y*w+z*n);
+            }
+        });
+        const out = [], list = [];
+        for (const b of scene.batches) {
+            const keep = [];
+            each(b, c => {
+                if (!(b.glass && shaft.has(c[0]+c[1]*w+c[2]*n))) keep.push(...c);
+            });
+            if (keep.length) list.push({...b, keep});
+        }
+        // The pad is four quarter meshes; only the first carries the lift
+        // effect. Repeat every floor and feature piece of the footprint.
+        for (const {batch, x, y, z} of pads) {
+            const z0 = batch.z;
+            for (const b of scene.batches) {
+                if (b.glass || b.z !== z0) continue;
+                const keep = [];
+                each(b, ([cx, cy, cz, c]) => {
+                    if (cx >= x && cx <= x+1 && cy >= y && cy <= y+1 && ((c&3) === 0 || (c&3) === 3)) keep.push(cx, cy, z, c);
+                });
+                if (keep.length) list.push({...b, z, keep});
+            }
+        }
+        for (const b of list) {
+            b.offset = out.length*2;
+            b.copies = b.keep.length/4;
+            out.push(...b.keep);
+            delete b.keep;
+        }
+        return {parts: list, cells: Uint16Array.from(out)};
+    }
+    // Light from a storm reaches a room only near glazing in an outside wall:
+    // on the map edge or facing a column open to the sky.
+    const windowTexture = gl.createTexture();
+    function buildWindows() {
+        const [w, h, d] = map.size, n = w*h, src = map.classic ?? map.instances;
+        const scale = atlasPixels.width/2048, memo = new Map();
+        function glassy(id) {
+            if (memo.has(id)) return memo.get(id);
+            const bx = Math.round(((id%32)*64+8)*scale), by = Math.round((Math.floor(id/32)*80+16)*scale);
+            let blue = 0, total = 0;
+            for (let y = 0; y < 65*scale; y++) for (let x = 0; x < 49*scale; x++) {
+                const p = ((by+y)*atlasPixels.width+bx+x)*4, px = atlasPixels.pixels;
+                if (!px[p+3]) continue;
+                total++;
+                if (px[p+2] > px[p]+40 && px[p+2] > px[p+1]+25 && px[p+2] > 100) blue++;
+            }
+            memo.set(id, total && blue/total > .18);
+            return memo.get(id);
+        }
+        const roof = new Int16Array(n).fill(-1);
+        for (let i = 0; i < src.length; i += 4) if ((src[i+3]&3) === 0) roof[src[i]+src[i+1]*w] = Math.max(roof[src[i]+src[i+1]*w], src[i+2]);
+        const open = (x, y, z) => x < 0 || y < 0 || x >= w || y >= h || roof[x+y*w] <= z;
+        // R: glazing on the map's outer walls. G: glazing beside a column
+        // open to the sky, which counts only in open-air settings.
+        const light = new Uint8Array(n*d*2);
+        for (let i = 0; i < src.length; i += 4) {
+            const [x, y, z, c] = src.subarray(i, i+4), kind = c&3;
+            if ((kind !== 1 && kind !== 2) || !glassy(c>>3)) continue;
+            const edge = x <= 1 || y <= 1 || x >= w-2 || y >= h-2;
+            const sky = kind === 1 ? open(x-1, y, z) || open(x, y, z) : open(x, y-1, z) || open(x, y, z);
+            if (!edge && !sky) continue;
+            for (let v = Math.max(0, y-3); v <= Math.min(h-1, y+3); v++) for (let u = Math.max(0, x-3); u <= Math.min(w-1, x+3); u++) {
+                const f = Math.max(0, 1-Math.hypot(u-x+(kind===1 ? .5 : 0), v-y+(kind===2 ? .5 : 0))/3.2);
+                const j = 2*(u+v*w+z*n)+(edge ? 0 : 1);
+                light[j] = Math.max(light[j], Math.round(255*f));
+            }
+        }
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_3D, windowTexture);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RG8, w, h, d, 0, gl.RG, gl.UNSIGNED_BYTE, light);
+        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
+        gl.activeTexture(gl.TEXTURE0);
+    }
     function setMap(scene) {
         map = scene;
-        solid = scene.batches.filter(b=>!b.glass);
-        glass = scene.batches.filter(b=>b.glass);
+        ({parts, cells} = landings(scene));
+        solid = parts.filter(b=>!b.glass);
+        glass = parts.filter(b=>b.glass);
         lifts = solid.filter(b=>b.effect==='lift');
         savedView = null;
         shadowKey = null;
@@ -998,14 +1107,15 @@ export function renderer(canvas) {
         storm.strike = null;
         storm.arcs = [];
         if (map.classic) upload(sprites, map.classic);
-        upload(instances, map.instances);
+        upload(instances, cells);
+        buildWindows();
         // Highest surface per tile for picking lightning targets, and the
         // raised tiles of a craft hull for its arcs.
         const [w, h] = map.size;
         tops = new Float32Array(w*h);
-        for (const {offset, copies} of map.batches) {
+        for (const {offset, copies} of parts) {
             for (let i = offset/2; i < offset/2+4*copies; i += 4) {
-                const [x, y, z, kind] = map.instances.subarray(i, i+4);
+                const [x, y, z, kind] = cells.subarray(i, i+4);
                 if (x >= w || y >= h) continue;
                 const top = (kind&3) ? (z+1)*20 : z*20+2;
                 tops[x+y*w] = Math.max(tops[x+y*w], top);
@@ -1217,8 +1327,8 @@ export function renderer(canvas) {
             if (z>=level || (solo && z!==level-1)) return false;
             const center=effect==='lift' ? 1 : .5;
             for (let i=offset/2;i<offset/2+4*copies;i+=4) {
-                const u=(map.instances[i]+center-map.size[0]/2)*24*Math.SQRT2;
-                const v=(map.instances[i+1]+center-map.size[1]/2)*24*Math.SQRT2;
+                const u=(cells[i]+center-map.size[0]/2)*24*Math.SQRT2;
+                const v=(cells[i+1]+center-map.size[1]/2)*24*Math.SQRT2;
                 const px=w/2+x+zoom*(u*sin-v*cos);
                 const py=y+zoom*((u*cos+v*sin)*tilt-(z+.5-map.size[2]/2)*20*2.30940108*rise);
                 const extent=(camera.spill && effect==='lift' ? 220 : 54)*zoom;
@@ -1233,7 +1343,7 @@ export function renderer(canvas) {
         const raining = live && rig.rain && camera.rain;
         const emit=close && lifts.some(visible);
         const animate=time!=null && (live && (raining || (rig.storm && camera.storm) || rig.bio) ||
-            close && (emit || glass.some(b=>(map.instances[b.offset/2+3]&4) && visible(b))));
+            close && (emit || glass.some(b=>(cells[b.offset/2+3]&4) && visible(b))));
         const spill=camera.spill && emit ? camera.spill : 0;
         const glow = camera.glow ?? 1;
         const view=[w,h,ratio,yaw,pitch,zoom,x,y,level,solo,walls,cut,!!spill,mode,lit,camera.profile,raining,pass,glow].join(':');
@@ -1265,8 +1375,10 @@ export function renderer(canvas) {
             gl.uniform1f(uniforms.wet, raining || (lit && pass && rig.rain && camera.rain) ? 1 : 0);
             gl.uniform1f(uniforms.glow, glow);
             gl.uniform2f(uniforms.liftColor,(101+122*pulse)/255,(182-81*pulse)/255);
-            const i=emit ? lifts[0].offset/2 : 0;
-            gl.uniform4f(uniforms.source,(map.instances[i]+1)*24,(map.instances[i+1]+1)*24,13,spill);
+            // Spill from the highest lit landing in view. It stays on that floor.
+            const top=emit ? lifts.filter(visible).reduce((a,b)=>b.z>a.z ? b : a) : null;
+            const i=top ? top.offset/2 : 0;
+            gl.uniform4f(uniforms.source,(cells[i]+1)*24,(cells[i+1]+1)*24,(top?.z??0)*20+13,spill);
             gl.uniform1i(uniforms.mesh, mode==='mesh');
             if (cut) {
                 gl.disable(gl.DEPTH_TEST);
@@ -1311,7 +1423,6 @@ export function renderer(canvas) {
         gl.uniform1i(composite.steps, window.touchGPU ? 8 : 14);
         gl.uniform1f(composite.time, (now ?? 0)/1000);
         gl.uniform1f(composite.rain, raining ? 1 : 0);
-        gl.uniform1f(composite.shelter, rig.indoor ? .16 : .04);
         gl.uniform3fv(composite.skyColor, rig.skyColor);
         gl.uniform3fv(composite.fogColor, rig.fog);
         gl.uniform3fv(composite.flashColor, sky.flash ? (storm.strike?.flash ?? rig.flash) : [0, 0, 0]);
