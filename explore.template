@@ -24,6 +24,7 @@
       @media(max-width:760px){#title h1{display:none}#title{flex:1}#title select{flex:1;min-width:0}#title button{white-space:nowrap}header{flex-wrap:wrap}}
       @media(max-width:420px){#title select{font-size:12px;padding:0 3px}#title button{padding:0 6px}}
       #fly{background:#ffc46e;color:#0b1a2d;display:flex;gap:6px;align-items:center}#fly:hover{background:#ffdc9b}
+      #ground:not([hidden]){display:flex;gap:6px;align-items:center;color:#ffce87;padding:0 10px}#ground svg{margin:0}
       #fly svg{margin:0}.airborne :is(header,footer,#hint){display:none}
       #cockpit{position:fixed;inset:0;touch-action:none;cursor:grab;background:linear-gradient(#08142350,transparent 18%,transparent 75%,#06132666)}
       #cockpit:active{cursor:grabbing}#cockpit svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -153,6 +154,7 @@
             >Orbit
           </button>
           <button id="fly" title="Ride a Hoverbike or Valkyrie in first person"><svg viewBox="0 0 24 24"><path d="M2 16 12 3l10 13-10-4zM8 18l4-2 4 2"/></svg>Fly</button>
+          <button id="ground" hidden title="Explore ground missions"><svg viewBox="0 0 24 24"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Ground</button>
         </div>
         <div class="bar" id="tools">
           <button class="icon" id="reset" aria-label="Reset angle" title="Reset angle (R)">
@@ -263,7 +265,7 @@
       $('loading').textContent=`Building Mega-Primus · ${label}…`;
       document.title=`Mega-Primus · ${label}`;
       // A navigation releases the old map's WebGL buffers before allocating the next city.
-      district.onchange=()=>{url.searchParams.set('map',district.value);url.hash='';location.assign(url)};
+      district.onchange=()=>{url.searchParams.set('map',district.value);url.searchParams.delete('view');url.hash='';location.assign(url)};
       start(+district.value).catch(e=>{$('loading').hidden=false;$('loading').textContent=e.message;console.error(e)});
     </script>
   </body>

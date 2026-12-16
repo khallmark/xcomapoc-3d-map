@@ -15,3 +15,12 @@
 !/scenes/
 /scenes/*
 !/scenes/city-[1-5].bin
+!/scenes/ground-[0-5][0-9].bin
+!/ground/
+/ground/*
+!/ground/*.js
+!/ground/*.mjs
+!/ground/assemble.py
+!/ground/index.html
+!/ground/style.css
+!/ground/README.md

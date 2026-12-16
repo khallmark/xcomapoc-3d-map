@@ -205,4 +205,28 @@ window.onresize=update;city.addEventListener('webglcontextrestored',()=>location
 for(const option of [...$('go').options])if(option.value&&option.value!=='center'&&!views[option.value])option.remove();
 const initial=location.hash.slice(1);
 jump(initial&&[...$('go').options].some(o=>o.value===initial)?initial:'center');$('loading').hidden=true;
+if (!$('ground').hidden) {
+ // Landmark keys follow the Novice cameras, not lot indices on other maps.
+ // Match the building function at each camera. Transit and park closeups
+ // use their own terrain even where they run through another building.
+ const terrain={1:1,2:number===4?6:7,3:28,4:28,9:2,18:14,20:3,25:15,30:12,35:11,
+  37:10,38:6,44:8,50:number===1?19:4,52:33,53:number===4?19:27,57:32,
+  62:[25,22,25,25,26][number-1],park:11,terminal:8,tubes:35,transfer:35,lift:35};
+ const saved=url.searchParams.get('view')?.split(',').map(Number);
+ if (!initial && saved?.length===6 && saved.every(Number.isFinite) && saved[5]>0 && saved[5]<=18) {
+  [X,Y,Z,angle,tilt,s]=saved;update();
+ }
+ $('ground').onclick=()=>{
+  let set=2,best=96;
+  for(const [key,[x,y]] of Object.entries(views)){
+   const distance=Math.hypot(x-X,y-Y);
+   if(!fit && terrain[key] && distance<best){best=distance;set=terrain[key]}
+  }
+  const target=new URL('ground/',location.href);
+  target.searchParams.set('map',number);
+  target.searchParams.set('view',[X,Y,Z,angle,tilt,s].map(n=>+n.toFixed(5)).join(','));
+  target.hash=String(set).padStart(2,'0');
+  location.assign(target);
+ };
+}
 if(initial==='fly')$('fly').click();
