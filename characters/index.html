@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tactical roster · X-COM Apocalypse</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+  <body class="roster">
+    <aside>
+      <div id="demos">
+        <a href="../">‹ Mega-Primus</a><a href="../ground/">Ground</a>
+      </div>
+      <header>
+        <svg
+          width="34"
+          height="34"
+          viewBox="0 0 34 34"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <circle cx="17" cy="17" r="13" />
+          <path
+            d="M0 17h8m18 0h8M17 0v8m0 18v8M9 10l16 14m-16 0l16-14"
+            stroke-width="3"
+          />
+        </svg>
+        <div>Tactical roster<small>X-COM / Apocalypse</small></div>
+      </header>
+      <input
+        type="search"
+        placeholder="Find a character"
+        aria-label="Find a character"
+      />
+      <nav></nav>
+    </aside>
+    <main>
+      <header>
+        <div id="identity">
+          <button id="previous" aria-label="Previous character">‹</button>
+          <div>
+            <h1 aria-live="polite">Loading…</h1>
+            <small id="detail"></small>
+          </div>
+          <button id="next" aria-label="Next character">›</button>
+        </div>
+        <div class="controls">
+          <select id="pose" aria-label="Pose"></select>
+          <button id="study" hidden>Articulated</button>
+          <div id="mode">
+            <button aria-pressed="true">Neural</button><button>Scale2x</button
+            ><button>Clay</button><button>Wire</button>
+          </div>
+          <button id="compare" aria-pressed="true">Compare</button>
+          <button id="studio" aria-pressed="false">Studio</button>
+        </div>
+      </header>
+      <section>
+        <article>
+          <strong id="surface">Real-ESRGAN · 4×</strong><canvas></canvas
+          ><small id="stats"></small>
+        </article>
+        <article id="source">
+          <strong>Original sprite</strong>
+          <button id="reference" hidden></button>
+          <canvas></canvas><small id="facing"></small>
+        </article>
+        <output></output>
+      </section>
+      <footer>
+        <div class="controls">
+          <button id="play">▶ Play cycle</button>
+          <input
+            hidden
+            id="timeline"
+            type="range"
+            min="0"
+            max="999"
+            value="0"
+            aria-label="Cycle position"
+          />
+          <span>Drag to orbit · Scroll to zoom · Shift-drag to pan</span
+          ><button id="minus" aria-label="Zoom out">−</button
+          ><span id="zoom"></span
+          ><button id="plus" aria-label="Zoom in">+</button
+          ><button id="reset">Reset</button>
+        </div>
+        <div id="strip" aria-label="Match sprite angle"></div>
+      </footer>
+    </main>
+    <script type="module" src="viewer.js"></script>
+  </body>
+</html>

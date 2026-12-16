@@ -14,6 +14,8 @@ Choose **Jump to → Senate**, then **Ground** to explore a Senate mission. Grou
 
 Browse [48 ground tilesets](ground/README.md), including [Robot Factory](https://khallmark.github.io/xcomapoc-3d-map/ground/#23/01/3), [Procreation Park](https://khallmark.github.io/xcomapoc-3d-map/ground/#11/11/3) and [X-COM Base](https://khallmark.github.io/xcomapoc-3d-map/ground/#37/plan0/4). Drag to rotate, Shift-drag to pan and use the floor buttons to cut away roofs. **Mesh** shows the models without their paint. **Compare** lets you slide between the original sprites and the 3D reconstruction. The URL tracks the tileset, layout and floor.
 
+Select **Characters** on either map to inspect 51 tactical appearances without losing your camera or floor. Press Esc or select the map name to return. Reopen the roster to resume where you left off. The ↗ link opens the selected character in a new tab for sharing. Try [Anthropod in Studio](https://khallmark.github.io/xcomapoc-3d-map/characters/?view=studio#antrp) to orbit, zoom in and play a walk cycle. See [the roster guide](characters/README.md) for controls and reconstruction details.
+
 ## Run the public version locally
 
 With Node.js 24 and Python 3, run these commands from the repository root. Use a new output directory on each build.
@@ -23,7 +25,7 @@ node pages.mjs scenes _site
 python3 -m http.server --directory _site --bind 127.0.0.1 8000
 ```
 
-Open the address printed by the server. This build uses the reduced scenes from Git. For the full demo, extract `ground-full.tar` from the `ground-v2` release into `build/full` and `city-sprites.tar` from `city-v1` into `build/sprites`. Run `node pages.mjs scenes build/site build/full build/sprites` and serve `build/site`. You can also [build the ground scenes](ground/README.md) and bake the city images locally.
+Open the address printed by the server. This build uses the reduced scenes from Git. For the full demo, extract `ground-full.tar` from `ground-v2` into `build/full`, `city-sprites.tar` from `city-v1` into `build/sprites` and `characters.tar` from [characters-v2](https://github.com/khallmark/xcomapoc-3d-map/releases/tag/characters-v2) into `build/characters`. Run `node pages.mjs scenes build/site build/full build/sprites build/characters` and serve `build/site`. Omit the last directory to leave the roster and its links out. You can also [build the ground scenes](ground/README.md) and bake the city images locally.
 
 In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate five cities and 48 ground scenes and publish only `_site`. The workflow checks each archive's SHA-256 before unpacking it. Browsers fetch a city's flattened sprite image only on first use of Sprites or Compare. To withdraw those images, remove the `city-v1` release and rebuild. The log should show `City sprite comparisons: disabled`.
 

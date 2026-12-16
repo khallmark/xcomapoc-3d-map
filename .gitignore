@@ -26,3 +26,10 @@
 !/ground/preview.jpg
 !/ground/style.css
 !/ground/README.md
+!/characters/
+/characters/*
+!/characters/*.js
+!/characters/index.html
+!/characters/style.css
+!/characters/README.md
+!/characters/three.LICENSE.txt
