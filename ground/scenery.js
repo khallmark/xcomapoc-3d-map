@@ -498,32 +498,39 @@ const benchFrame = [
 
 function officeBench(out, n) {
     const [kind,end,outer]=officeBenches[n];
-    const transform=kind==='A' ? ([d,a,z])=>[24-d,a,z] : kind==='B' ? ([d,a,z])=>[d,a,z] : ([d,a,z])=>[a,d,z];
+    // 11+12 are drawn 4.5 pixels high, so they stand 4.5 units back along
+    // both axes and their outer frame and seat front reach the next cells.
+    const transform=kind==='A' ? ([d,a,z])=>[19.5-d,a-4.5,z] : kind==='B' ? ([d,a,z])=>[d,a,z] : ([d,a,z])=>[a,d,z];
     const frame=end>0 ? [outer-1.5,outer] : [outer,outer+1.5];
     const span=end>0 ? [0,frame[0]+1] : [frame[1]-1,24];
     // The frame overlaps the dithered ground shadow in the source art.
-    // Use its steel palette for both ends so the shadow stays off the legs.
-    for (const [i,outline] of benchFrame.entries()) prism(out,transform,outline,...frame,[28,221,221,222,28][i]);
+    // Paint both ends with its light greys, which shade as marble rather
+    // than taking the blue highlight of the default finish.
+    for (const [i,outline] of benchFrame.entries()) prism(out,transform,outline,...frame,[234,233,233,232,234][i]);
     const piece=(d0,z0,d1,z1,ink)=>block(out,transform,d0,span[0],z0,d1,span[1],z1,ink);
     // From behind (11+12) the sprite shows the black board, not the seat
     // or the cushion. Each pair paints its hidden side with the other's inks.
     const back=kind==='A', seat=out.length;
-    piece(6.5,4.5,20,5.5,back && 95);
+    piece(6.5,4.5,20,5.5);
+    piece(5.25,11.3,8.75,13.3);
+    const tan=out.length;
     piece(20,4.5,20.75,5.5,171);
     piece(5.25,8.5,6,11.3,!back && 112);
     piece(6,8.5,8.75,11.3,back && 183);
-    piece(5.25,11.3,8.75,13.3,back && 171);
     // Both halves draw a dark, slanted seat end near the seam, which the
     // other half's sprite covers. Sample slightly inside the edge instead.
-    const seam=end<0 ? 24 : 0, axis=kind==='C' ? 0 : 1;
+    const axis=kind==='C' ? 0 : 1, seam=transform([0,end<0 ? 24 : 0,0])[axis];
     const [x0,y0]=transform([0,0,0]), [x1,y1]=transform([0,end*3.5,0]);
     for (let i=seat;i<out.length;i+=8) if (out[i+axis]===seam && out[i+6]>=0) {
         out[i+6]+=x1-x0-y1+y0;
         out[i+7]+=(x1-x0+y1-y0)/2;
     }
-    // These sprites are drawn 4.5 pixels high, as if the bench stood
-    // 4.5 units further from the room. Keep it on the floor in its cell.
-    if (back) for (let i=seat;i<out.length;i+=8) if (out[i+6]>=0) out[i+7]-=4.5;
+    // Swatches get procedural wood grain. Behind 11+12, sample one texel
+    // of the visible top rail instead so the seat and rail stay flat tan.
+    if (back) for (let i=seat;i<tan;i+=8) {
+        out[i+6]=25.5;
+        out[i+7]=35.5;
+    }
 }
 
 function desk(out, tag) {
