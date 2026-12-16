@@ -460,22 +460,32 @@ function chair(out, [cx,cy,angle,w,d,seat,back,lean,front,rear,arm,ring]) {
     }
 }
 
-// The two platform chairs are mirrored, with an open back and overhead lamp.
-function platformChair(out, mirrored) {
-    const orient = ([x,y,z]) => mirrored ? [y,x,z] : [x,y,z];
-    const frame = (...bounds) => block(out,orient,...bounds);
-    frame(6,6,7, 19,18,8.5);
-    frame(5,6,13, 7,18,14.5);
-    for (const y of [5,18]) {
-        frame(5,y,1, 6.5,y+1.3,14);
-        frame(18,y,1, 19.5,y+1.3,11);
-        frame(5,y,10.5, 19.5,y+1.3,11.5);
-        frame(5,y,1, 19.5,y+1.3,2.5);
+// The two Police electric chairs are mirrored, fitted to each sprite: a
+// machinery base, pipe frame and arms, the back at low x, and an overhead
+// lamp on an arm. [x0,x1,y0,y1, pipe, base, seat, arms, back top, lamp y,
+// lamp height, lamp x].
+const electricChairs = {
+    102:[5,18,7,18,1.9,2.63,8.13,11.63,14.5,12,19.63,9],
+    103:[5,19,8,19,1.9,2.38,7.63,11.13,13.75,13,18.88,9],
+};
+
+function platformChair(out, n) {
+    const [x0,x1,y0,y1,t,base,seat,arm,top,ly,lz,lx]=electricChairs[n];
+    const orient=([x,y,z])=>n===103 ? [y,x,z] : [x,y,z];
+    const frame=(...bounds)=>block(out,orient,...bounds);
+    frame(x0-1,y0-1,0, x1+1,y1+1,base);
+    for (const x of [x0,x1-t]) for (const y of [y0,y1-t]) frame(x,y,base, x+t,y+t,seat);
+    frame(x0,y0,seat-1.2, x1,y1,seat);
+    for (const y of [y0,y1-t]) {
+        frame(x0,y,seat, x0+t,y+t,top);
+        frame(x0,y,arm-t, x1,y+t,arm);
+        frame(x1-t,y,seat, x1,y+t,arm);
     }
-    for (const x of [5,18]) frame(x,6,1, x+1.5,18,2.5);
-    frame(5.5,11.5,14, 6.5,12.5,20);
-    frame(6.5,11.5,19.3, 12.5,12.5,20);
-    turn(out,[[17,0],[17,3.8],[18,3.8],[19.5,1.5],[19.5,0]],12,12,12);
+    frame(x0,y0,top-t, x0+t,y1,top);
+    frame(x0,ly-t/2,top, x0+t,ly+t/2,lz);
+    frame(x0,ly-t/2,lz-t, lx,ly+t/2,lz);
+    const [cx,cy]=orient([lx,ly,0]);
+    turn(out,[[lz-2.5,0],[lz-2.5,2.5],[lz-.5,1.5],[lz-.5,0]],cx,cy,12);
 }
 
 // One-cell pews with solid end panels, fitted to each sprite outline:
@@ -1580,7 +1590,7 @@ export function detail(out, tag) {
     else if (tag==='04F184' || tag==='10F2') truss(out,false);
     else if (tag==='02F223' || tag==='05F54') truss(out,true);
     else if (tag in chairs) chair(out,chairs[tag]);
-    else if (tag==='02F102' || tag==='02F103') platformChair(out,n===103);
+    else if (tag==='02F102' || tag==='02F103') platformChair(out,n);
     else if (tag in benches) bench(out,benches[tag]);
     else if (set===6 && n>=11 && n<=16) officeBench(out,n);
     else if (tag==='01F14') turn(out,[[0,0],[0,4],[1,4],[2,2],[9,2],[9,8],[10,9.5],[11,9],[11,0]]);
