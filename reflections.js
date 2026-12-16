@@ -1,14 +1,41 @@
+// Bake seamless turbulence once. Both cloud layers sample this single R8 tile.
+function cloudTile(){
+ const size=512,pixels=new Uint8Array(size*size);
+ let seed=177;
+ for(let cells=4,weight=103;cells<=256;cells*=2,weight*=.6){
+  const grid=Float32Array.from({length:cells*cells},()=>{
+   seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+   return seed/4294967296;
+  });
+  const fade=x=>x*x*(3-2*x);
+  for(let y=0;y<size;y++){
+   const v=y*cells/size,j=Math.floor(v),t=fade(v-j),a=j*cells,b=(j+1)%cells*cells;
+   for(let x=0;x<size;x++){
+    const u=x*cells/size,i=Math.floor(u),k=(i+1)%cells,s=fade(u-i);
+    const top=grid[a+i]*(1-s)+grid[a+k]*s,bottom=grid[b+i]*(1-s)+grid[b+k]*s;
+    pixels[y*size+x]+=Math.round(weight*(top*(1-t)+bottom*t));
+   }
+  }
+ }
+ const tile=gl.createTexture();
+ gl.activeTexture(gl.TEXTURE13);gl.bindTexture(gl.TEXTURE_2D,tile);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,size,size,0,gl.RED,gl.UNSIGNED_BYTE,pixels);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ gl.activeTexture(gl.TEXTURE0);
+ return tile;
+}
+let clouds;
 // Trace in camera space against the same depth buffer used to hide the fleet.
 const mirrors=link(`#version 300 es
 out vec2 st;
 void main(){st=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;gl_Position=vec4(st*2.-1.,0.,1.);}`,
 `#version 300 es
 precision highp float;
-uniform highp sampler2D image,normals,depthMap;
+uniform highp sampler2D image,normals,depthMap,cloudMap;
 uniform vec2 scale;
 uniform vec4 basis;
 uniform vec3 camera,impact;
-uniform float flash,waterTime;
+uniform float flash,waterTime,night;
 uniform bool flight,debugHits;
 in vec2 st;
 out vec4 color;
@@ -24,10 +51,31 @@ vec3 worldPoint(vec2 uv,float d){
  vec2 plane=vec2(-t*xy.y-c*d,c*xy.y-t*d)/(t*t+c*c);
  return camera+vec3(vec2(basis.y,-basis.x)*xy.x+basis.xy*plane.x,plane.y*(flight?sqrt(1.5):1.));
 }
+vec3 stormSky(vec3 ray){
+ // A curved ceiling rolls into the haze instead of stretching at the horizon.
+ float h=max(0.,ray.z);
+ vec2 p=camera.xy+ray.xy*(295.-camera.z)/sqrt(h*h+.055);
+ vec2 wind=vec2(13.,-5.)*waterTime;
+ vec2 uv=(p-wind)/1320.;
+ float high=textureLod(cloudMap,(p*.64-wind*1.35)/940.+.37,0.).r;
+ float low=textureLod(cloudMap,uv,0.).r;
+ float detail=textureLod(cloudMap,uv*3.7+high*.08,0.).r;
+ float body=smoothstep(.31,.73,low+.43*(high-.5)+.32*(detail-.5));
+ float edge=textureLod(cloudMap,uv+vec2(.009,-.016),0.).r-low;
+ vec3 haze=mix(vec3(.61,.69,.76),vec3(.17,.23,.34),night);
+ vec3 light=mix(vec3(.74,.81,.87),vec3(.24,.33,.5),night);
+ vec3 dark=mix(vec3(.12,.17,.25),vec3(.014,.022,.062),night);
+ vec3 sky=mix(light,dark,clamp(.16+.81*body+.32*(high-.5)-edge,0.,1.));
+ vec2 delta=p-impact.xy;
+ float glow=1./(1.+dot(delta,delta)/125000.);
+ float charge=flash*(.32+.54*glow)*(.32+high*.65+.34*(1.-body));
+ return mix(mix(haze,sky,smoothstep(-.025,.175,ray.z)),vec3(.68,.8,1.),min(.88,charge));
+}
 vec4 illuminate(vec4 base,vec4 m,vec3 world){
+ if(base.a==0. && flight && waterTime>=0.)return vec4(stormSky(normalize(world-camera)),1.);
  if(flash<=0.)return base;
  vec3 tint=vec3(.64,.79,1.);
- if(base.a==0.)return flight?vec4(tint*flash*.52,flash*.68):base;
+ if(base.a==0.)return base;
  vec3 delta=impact+vec3(0.,0.,7.)-world;
  float falloff=1./(1.+dot(delta,delta)*.0014);
  vec3 normal=m.rgb*2.-1.;
@@ -131,6 +179,8 @@ function reflectScene(){
  gl.useProgram(mirrors);
  const loc=name=>gl.getUniformLocation(mirrors,name);
  for(const [i,name] of ['image','normals','depthMap'].entries())gl.uniform1i(loc(name),10+i);
+ if(flying && waterTime>=0.)clouds??=cloudTile();
+ gl.uniform1i(loc('cloudMap'),13);gl.uniform1f(loc('night'),clamp((sunHour-16)/3,0,1));
  gl.uniform1i(loc('flight'),flying);gl.uniform1i(loc('debugHits'),lightingPass===8);
  gl.uniform3f(loc('camera'),X,Y,Z);
  gl.uniform3fv(loc('impact'),impact??[0,0,-10000]);
