@@ -201,7 +201,10 @@ window.onkeydown=e=>{
   '+':$('plus').onclick,'=':$('plus').onclick,'-':$('minus').onclick}[e.key.toLowerCase()];
  if(act){e.preventDefault();act()}
 };
-window.onresize=update;city.addEventListener('webglcontextrestored',()=>location.reload());
+window.onresize=update;
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&!gl.isContextLost())flying?refreshFlight():update();
+});
 for(const option of [...$('go').options])if(option.value&&option.value!=='center'&&!views[option.value])option.remove();
 const initial=location.hash.slice(1);
 jump(initial&&[...$('go').options].some(o=>o.value===initial)?initial:'center');$('loading').hidden=true;

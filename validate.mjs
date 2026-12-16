@@ -33,8 +33,18 @@ assert.equal(slow.bike.z,184);
 assert.deepEqual(slow.actors,fast.actors);
 
 const load=loadModel(process.argv[2]??'build/city-explorer/index.html');
+function checkBuildingPaint({patterns,stations,seen,modules,layout,atlasHeight,materials}){
+ for(const [c,{image}] of materials)assert(!image.includes(0)&&image.some(p=>p!==image[0]),`empty or solid material ${c}`);
+ const shapes=new Set([...patterns.values(),...stations.values()]);
+ for(const [p,{shape}] of modules)if(seen.has(p)||layout[p]>=110&&layout[p]<=133)shapes.add(shape);
+ for(const {vertices:v} of shapes)for(let i=0;i<v.length;i+=8){
+  assert(!v[i+6]&&v[i+5]<atlasHeight-1,'building still uses palette paint');
+ }
+}
 for(let number=2;number<=5;number++){
- const {layout,lots,views,modules,detailData,detailHeight,paint,atlasWidth,atlasHeight}=await load(number);
+ const city=await load(number);
+ checkBuildingPaint(city);
+ const {layout,lots,views,modules,detailData,detailHeight,paint,atlasWidth,atlasHeight}=city;
  const [n,x,y]=[[78,1040,1648],[84,176,1616],[96,2064,1232],[109,2224,1104]][number-2];
  if(lots.length!==n||views[1][0]!==x||views[1][1]!==y||!modules.has(layout.indexOf(781))||
     !detailHeight(x,y)||!views[44]||!views.transfer||!views.terminal||!views.tubes)throw Error('Wrong landmarks on map '+number);
@@ -42,7 +52,8 @@ for(let number=2;number<=5;number++){
  console.log({number,lots:n,triangles:detailData.length/24});
 }
 const scene=await load(1);
-const {lots,grainSheet,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
+checkBuildingPaint(scene);
+const {lots,materials,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
  patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
  tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs}=scene;
 const texture=paint(),pix=new Uint32Array(texture.buffer);
@@ -242,7 +253,49 @@ for(const [x,y,h] of [
 ]){
  if(Math.abs(detailHeight(x,y)-h)>.01)throw Error('bad building pick '+[x,y,detailHeight(x,y)]);
 }
-if(grainSheet.includes(0))throw Error('empty roof swatch');
+// Steel and limestone keep the order of the painted pixels, even across a repeat.
+for(const [c,t,x,y,w,h] of [[23,398,20,30,16,8],[64,770,30,11,11,11]]){
+ const {image}=materials.get(c),stride=Math.sqrt(image.length);
+ for(let j=0;j<2*h;j++)for(let i=0;i<2*w;i++)
+  assert.equal(image[j*stride+i],art[t*3185+(y+j%h)*65+x+i%w]);
+}
+const terminal=modules.get(layout.indexOf(504)).shape.vertices;
+// A single source pixel must cover the entire 2x2 footprint sampled by the public bake.
+function hasColumn(vertices,indices){
+ const expected=indices.map(c=>colors[3*c]|colors[3*c+1]<<8|colors[3*c+2]<<16);
+ for(let i=0;i<vertices.length;i+=48){
+  const u=vertices[i+44],v=vertices[i+45];
+  if(vertices[i+5]-v<2*indices.length)continue;
+  for(let x=Math.ceil(u);x<vertices[i+20];x+=2){
+   const start=x+atlasWidth*Math.round(v);
+   if(expected.every((color,j)=>{
+    const p=start+2*j*atlasWidth;
+    return pix[p]===color&&pix[p+1]===color&&pix[p+atlasWidth]===color&&pix[p+atlasWidth+1]===color;
+   }))return true;
+  }
+ }
+ return false;
+}
+const windowColumn=Array.from({length:16},(_,y)=>art[780*3185+(10+y)*65+19]);
+assert(hasColumn(modules.get(layout.indexOf(781)).shape.vertices,windowColumn),'Senate paired windows');
+// The first letter has a continuous upright across the seam between two sprites.
+assert(hasColumn(terminal,[73,...Array(11).fill(207),69,71]),'terminal plaque lettering');
+// The terminal's solid rear wall should retain CITY 558's steel shades without
+// stamping the same 18 by 9 patch across its whole width and height.
+const steel=materials.get(27);
+const shades=new Set([...steel.image].map(c=>colors[3*c]|colors[3*c+1]<<8|colors[3*c+2]<<16));
+const rear=terminal.findIndex((x,i)=>i%48===0&&x===-94&&terminal[i+1]===-31&&terminal[i+8]===94);
+assert(rear>=0);
+const origin=Math.floor(terminal[rear+4])+atlasWidth*Math.floor(terminal[rear+21]);
+for(const offset of [steel.w,steel.h*atlasWidth]){
+ let changes=0;
+ for(let y=0;y<40;y++)for(let x=0;x<40;x++){
+  const p=origin+y*atlasWidth+x;
+  assert(shades.has(pix[p]));
+  if(pix[p]!==pix[p+offset])changes++;
+ }
+ assert(changes>160,'repeating terminal wall');
+}
 for(const [t,num,rotation] of [[889,10,1],[417,1,1],[900,22,1],[899,36,1],[206,83,0],[257,13,2],[234,7,0],[301,5,2],[782,2,2],[652,3,0],[268,2,2],[280,2,2]]){
  const pieces=[...architecture].filter(p=>layout[p]===t);
  if(pieces.length!==num)throw Error(t+' count '+pieces.length);

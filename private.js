@@ -1,3 +1,4 @@
+const sharedShapes=false;
 const count=TILE_COUNT;
 const [packed,lots]=CITY_MAPS[number-1];
 async function unpack(data){

@@ -259,6 +259,14 @@
        /*flight*/
        /*camera*/
       }
+      // Safari can evict the drawing context while the tab is in the background.
+      // Restoration is disabled unless the loss event is canceled.
+      city.addEventListener('webglcontextlost',e=>{
+        e.preventDefault();
+        $('loading').textContent='Restoring the 3D view…';
+        $('loading').hidden=false;
+      });
+      city.addEventListener('webglcontextrestored',()=>location.reload());
       const district=$('district'),url=new URL(location.href),choice=url.searchParams.get('map');
       district.value=/^[1-5]$/.test(choice)?choice:'1';
       const label=district.selectedOptions[0].textContent;

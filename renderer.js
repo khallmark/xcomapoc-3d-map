@@ -34,12 +34,26 @@ layout(location=0) in vec4 cell;
 layout(location=1) in vec4 rect;
 uniform int style;
 uniform bool detail;
+uniform bool sharedShapes,traffic;
+uniform highp sampler2D models;
+vec4 modelData(int index){return texelFetch(models,ivec2(index%2048,index/2048),0);}
 out vec3 world;
 out vec2 uv;
 flat out vec4 tile;
 void main(){
  if(detail){
-  world=cell.xyz;uv=rect.xy;tile=vec4(cell.w,-2.,rect.zw);
+  vec4 vertex=cell,material=rect;
+  if(sharedShapes&&!traffic){
+   int id=int(cell.x)*2;
+   vec4 pose=modelData(id);
+   int index=(gl_VertexID+int(modelData(id+1).x))*2;
+   vertex=modelData(index);material=modelData(index+1);
+   if(pose.w==1.)vertex.xy=vec2(-vertex.y,vertex.x);
+   if(pose.w==2.)vertex.xy=-vertex.xy;
+   if(pose.w==3.)vertex.xy=vec2(vertex.y,-vertex.x);
+   vertex.xyz+=pose.xyz;
+  }
+  world=vertex.xyz;uv=material.xy;tile=vec4(vertex.w,-2.,material.zw);
   gl_Position=project(world);return;
  }
  int dir=int(cell.w)&7;
@@ -289,9 +303,39 @@ for(let i=0;i<2;i++){
  gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.UNSIGNED_SHORT,false,16,i*8);
 }
 const detailVAO=gl.createVertexArray();gl.bindVertexArray(detailVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,detailData,gl.STATIC_DRAW);
-for(let i=0;i<2;i++){
- gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+if(sharedShapes){
+ // A single expanded city buffer costs up to 224 MB on both sides of the
+ // WebGL boundary. Keep one copy per shape and only a placement ID per vertex.
+ const ids=new Uint16Array(vertexCount),shapes=new Map();
+ let count=instances.length;
+ for(const {shape,n} of instances)if(!shapes.has(shape)){shapes.set(shape,count);count+=n}
+ const rows=Math.ceil(count/1024);
+ if(instances.length>65536||rows>gl.getParameter(gl.MAX_TEXTURE_SIZE))throw Error('City exceeds model limits');
+ const data=new Float32Array(rows*1024*8);
+ for(const [shape,start] of shapes)data.set(shape.vertices,start*8);
+ for(const [id,{shape,first,n,x,y,z,k}] of instances.entries()){
+  ids.fill(id,first,first+n);
+  // gl_VertexID stays absolute even when the camera skips hidden ranges.
+  data.set([x,y,z,k,shapes.get(shape)-first],id*8);
+ }
+ gl.bufferData(gl.ARRAY_BUFFER,ids,gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.UNSIGNED_SHORT,false,0,0);
+ gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+ gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,2048,rows);
+ gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,2048,rows,gl.RGBA,gl.FLOAT,data);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ for(const p of [movingProgram,program]){
+  gl.useProgram(p);
+  gl.uniform1i(gl.getUniformLocation(p,'models'),4);
+  gl.uniform1i(gl.getUniformLocation(p,'sharedShapes'),1);
+ }
+}else{
+ gl.bufferData(gl.ARRAY_BUFFER,detailData,gl.STATIC_DRAW);
+ for(let i=0;i<2;i++){
+  gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);
+ }
 }
 gl.bindVertexArray(null);
 let activeProgram=program;
@@ -326,7 +370,7 @@ function bakeSun(){
  gl.uniform1i(uniform('casting'),1);
  gl.drawElements(gl.TRIANGLES,rectangles.length/8*6,gl.UNSIGNED_INT,0);
  gl.bindVertexArray(detailVAO);gl.uniform1i(uniform('detail'),1);
- gl.drawArrays(gl.TRIANGLES,0,detailData.length/8);
+ gl.drawArrays(gl.TRIANGLES,0,vertexCount);
  gl.bindVertexArray(null);gl.uniform1i(uniform('detail'),0);gl.uniform1i(uniform('casting'),0);
  gl.enable(gl.CULL_FACE);gl.disable(gl.POLYGON_OFFSET_FILL);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(frame);
