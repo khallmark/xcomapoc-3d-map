@@ -1,3 +1,5 @@
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {gunzipSync} from 'node:zlib';
@@ -5,8 +7,26 @@ import {decode as ground} from './ground/decode.js';
 
 // Build from the viewer sources and checked render files only. A
 // private offline page must never be an input to the Pages assembly step.
-const [, , scenes,output]=process.argv;
-if(!scenes||!output)throw Error('Usage: node pages.mjs scenes output');
+const [, , scenes,output,fullDirectory]=process.argv;
+if(!scenes||!output)throw Error('Usage: node pages.mjs scenes output [full-ground-directory]');
+
+// The full atlas stays outside Git. Removing the release and rebuilding
+// restores the reduced scenes. A broken download must not replace the site.
+async function releaseScenes(){
+ if(process.env.GITHUB_ACTIONS!=='true')return;
+ const url='https://github.com/khallmark/xcomapoc-3d-map/releases/download/ground-v2/ground-full.tar';
+ const response=await fetch(url);
+ if(response.status===404)return;
+ if(!response.ok)throw Error(`Ground release: HTTP ${response.status}`);
+ const input=Buffer.from(await response.arrayBuffer());
+ if(createHash('sha256').update(input).digest('hex')!=='39926dc6b0da8c68aef58340aa180d44397ef1a76ed34c31dfeef0ff8fd679cf')
+  throw Error('Ground release checksum mismatch');
+ const dir='build/ground-release';
+ mkdirSync('build',{recursive:true});
+ mkdirSync(dir);
+ execFileSync('tar',['-xf','-','-C',dir],{input});
+ return dir;
+}
 const source=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 const decode=Function(source('decode.js')+'\nreturn decodeScene;')();
 const files=new Map();
@@ -26,28 +46,30 @@ for(const name of ['geometry','lighting','renderer','craft','physics','flight','
 if(/atob\(|CITY_CATALOG|CITY_MAPS|class="source"|\/\*private\*\//.test(page))throw Error('Unexpected source in public build');
 files.set('index.html',page);
 files.set('.nojekyll','');
+const full=fullDirectory || await releaseScenes();
 const sets=[];
 let plans=0;
 for(let i=1;i<=58;i++){
  if([9,13,16,17,24,29,31,34,38,49].includes(i))continue;
  const id=String(i).padStart(2,'0'),name=`ground-${id}.bin`;
- const data=readFileSync(join(scenes,name));
+ const data=readFileSync(join(full || scenes,name));
  const raw=gunzipSync(data,{maxOutputLength:96*1024*1024});
  const {set,views}=ground(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength));
  if(set.id.slice(0,2)!==id)throw Error(`Wrong tileset in ${name}`);
+ if(!!views[0].classic!==!!full)throw Error(`Unexpected texture format in ${name}`);
  plans+=views.filter(v=>v.key.startsWith('plan')).length;
- sets.push(set);
- files.set('ground/'+name,data);
+ const file=full ? `full-${id}.bin` : name;
+ sets.push({...set,file});
+ files.set('ground/'+file,data);
 }
 const sectors=sets.reduce((n,s)=>n+s.count,0);
 if(sets.length!==48||sectors!==446||plans!==63)throw Error('Incomplete ground catalog');
-console.log(`Ground: ${sets.length} tilesets, ${sectors} sectors, ${plans} layouts`);
-files.set('ground/catalog.json',JSON.stringify({sets}));
+console.log(`Ground (${full ? 'full' : 'reduced'}): ${sets.length} tilesets, ${sectors} sectors, ${plans} layouts`);
+files.set('ground/catalog.json',JSON.stringify({sets,full:!!full}));
 for(const file of ['viewer.js','renderer.js','decode.js','style.css'])files.set('ground/'+file,source('ground/'+file));
 files.set('ground/index.html',source('ground/index.html')
  .replace('<!-- city link -->','<a href="../" id="city" title="Return to city (Esc)">‹ Mega-Primus</a>')
- .replace('<div>OpenApoc<strong>', '<div><strong>')
- .replace(/<button data-mode="classic">[\s\S]*?data-mode="compare".*?<\/button>/,'<button data-mode="mesh">Mesh</button>'));
+ .replace('<div>OpenApoc<strong>', '<div><strong>'));
 // Refuse to reuse a folder that could contain a previous or private build.
 mkdirSync(output);
 mkdirSync(join(output,'ground'));

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Ground missions · OpenApoc</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <header>
@@ -22,6 +22,7 @@
     <select id="layout" aria-label="Layout or sector"></select>
     <div id="modes" class="tool">
       <button data-mode="model" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 7 12 2l10 5v10l-10 5-10-5ZM2 7l10 5 10-5M12 12v10"/></svg>3D</button>
+      <button data-mode="mesh">Mesh</button>
       <button data-mode="classic">Sprites</button>
       <button data-mode="compare"><svg viewBox="0 0 24 24"><path d="M12 1v22M9 4H3v16h6m6 0h6V4h-6"/></svg>Compare</button>
     </div>
@@ -47,6 +48,6 @@
     <div id="message" role="status">Loading map…</div>
   </main>
   <footer><span id="hint"></span><span id="source"></span></footer>
-  <script type="module" src="viewer.js"></script>
+  <script type="module" src="viewer.js?v=2"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
-// Only draw calls, model vertices and reduced surface samples cross the
-// publication boundary. No original part IDs, masks, palettes or plan grids.
+// GND1 is the reduced fallback. GND2 keeps the full render atlas and the
+// sprite draw list, including the original pieces of multi-tile vehicles.
+import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
@@ -38,8 +39,9 @@ function surfaces({width,height,pixels},vertices,maps) {
     return data;
 }
 
-const out=process.argv[2];
-if (!out) throw Error('Usage: node ground/bake.mjs new-directory');
+const [, , out, option]=process.argv;
+if (!out || (option && option!=='--full')) throw Error('Usage: node ground/bake.mjs new-directory [--full]');
+const full=option==='--full';
 mkdirSync(out);
 const root=new URL('../build/ground-explorer/',import.meta.url);
 const {sets,palette}=JSON.parse(readFileSync(new URL('catalog.json',root)));
@@ -47,15 +49,21 @@ for (const {id,title,group,count} of sets) {
     const pack=JSON.parse(gunzipSync(readFileSync(new URL(`${id}.gz`,root))));
     const {vertices,atlas}=prepare(pack,palette);
     const options=choices(pack), maps=options.map(o=>scene(pack,o.key));
-    const colors=surfaces(atlas,vertices,maps);
+    const colors=full ? atlas.pixels : surfaces(atlas,vertices,maps);
     const views=maps.map(({size,batches},i)=>({
         ...options[i],size,batches:batches.map(({start,count,copies,z})=>[start,count,copies,z])
     }));
     const metadata=Buffer.from(JSON.stringify({set:{id,title,group,count},views}));
-    const header=new Uint32Array([0x31444e47,vertices.length,colors.length,metadata.length]);
-    const buffers=[header,vertices,colors,...maps.map(m=>m.instances)].map(a=>Buffer.from(a.buffer));
+    const header=new Uint32Array([full ? 0x32444e47 : 0x31444e47,vertices.length,full ? colors.length/4 : colors.length,metadata.length]);
+    const draws=maps.flatMap(m=>full ? [m.instances,m.classic] : [m.instances]);
+    const buffers=[header,vertices,colors,...draws].map(a=>Buffer.from(a.buffer));
     const data=Buffer.concat([...buffers,metadata]);
-    decode(data.buffer.slice(data.byteOffset,data.byteOffset+data.length));
+    const check=decode(data.buffer.slice(data.byteOffset,data.byteOffset+data.length));
+    if (full) assert.deepEqual(check.atlas,atlas);
+    maps.forEach((map,i)=>{
+        assert.deepEqual(check.views[i].instances,map.instances);
+        if (full) assert.deepEqual(check.views[i].classic,map.classic);
+    });
     const file=gzipSync(data);
     writeFileSync(join(out,`ground-${id.slice(0,2)}.bin`),file);
     console.log(id,maps.length,'views',file.length,'bytes');

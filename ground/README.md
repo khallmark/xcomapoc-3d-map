@@ -14,7 +14,16 @@ private: the ignored build directory contains derived game artwork and layouts.
 Serve only that directory. No runtime CDN, native build or extracted game state
 is needed.
 
-To review the reduced public render files, run `node ground/bake.mjs build/review-ground`, copy `scenes/city-*.bin` into that directory and run `node pages.mjs build/review-ground build/preview`. Only replace `scenes/ground-*.bin` after review. The baker averages groups of four surface samples, retains alpha only for cutouts and omits unused swatches. The public viewer offers **Mesh** instead of the private sprite comparisons.
+To preview the complete site after extraction, run:
+
+```sh
+node ground/bake.mjs build/full --full
+node pages.mjs scenes build/preview build/full
+```
+
+The baker checks every layout's 3D placements, sprite order and full texture against the offline renderer. Keep `build/full` out of Git. The Pages build takes those 48 render files from a separate release. See the [deployment and withdrawal instructions](../README.md#run-the-public-version-locally).
+
+To review the reduced fallback, run `node ground/bake.mjs build/review-ground`, copy `scenes/city-*.bin` into that directory and run `node pages.mjs build/review-ground build/reduced-preview`. Only replace `scenes/ground-*.bin` after review. The reduced baker averages groups of four surface samples, retains alpha only for cutouts and omits unused swatches.
 
 ## Inspect a room
 
@@ -25,7 +34,7 @@ Select a floor or press ↑/↓ to cut off the levels above. **Solo** (I) hides
 the lower floors too. **Walls** (W) toggles left and right wall parts, not
 features such as rock or machinery. Empty levels are disabled.
 
-In the private build, **Sprites** redraws the same terrain with the original indexed images in
+In the full build, **Sprites** redraws the same terrain with the original artwork in
 z/y/x order, rather than showing a screenshot from the DOS game. **Compare**
 locks the two views to the same isometric camera. Drag the divider across a
 detail, or drag the map to pan both views. Try Police Station floor 2,

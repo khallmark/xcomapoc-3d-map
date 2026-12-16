@@ -1,4 +1,4 @@
-import {decode} from './decode.js';
+import {decode} from './decode.js?v=2';
 import {renderer} from './renderer.js';
 
 const $ = id => document.getElementById(id);
@@ -109,7 +109,7 @@ async function load(choice,level) {
     $('message').hidden = false;
     layout.disabled = true;
     try {
-        const response = await fetch(model ? `${set.id}.gz` : `ground-${set.id.slice(0,2)}.bin`, {signal});
+        const response = await fetch(model ? `${set.id}.gz` : set.file, {signal});
         if (!response.ok) throw Error(`Could not load ${set.title}. Choose another map or reload.`);
         const body = new Response(response.body.pipeThrough(new DecompressionStream('gzip')));
         const next = model ? await body.json() : decode(await body.arrayBuffer());
@@ -224,8 +224,11 @@ divider.onpointermove = e => {
 try {
     if ($('city')) $('city').href = '../'+location.search;
     gpu = renderer(canvas);
-    catalog = await (await fetch('catalog.json')).json();
+    catalog = await (await fetch('catalog.json?v=2',{cache:'no-cache'})).json();
     if (catalog.palette) model = await import('./model.js');
+    else if (!catalog.full) {
+        for (const button of document.querySelectorAll('[data-mode=classic], [data-mode=compare]')) button.remove();
+    }
     for (const label of new Set(catalog.sets.map(s => s.group))) {
         const group = document.createElement('optgroup');
         group.label = label;

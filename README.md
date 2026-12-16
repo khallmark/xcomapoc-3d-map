@@ -10,7 +10,7 @@ Select [Fly](https://khallmark.github.io/xcomapoc-3d-map/#fly) to ride a Hoverbi
 
 Choose **Jump to → Senate**, then **Ground** to explore a Senate mission. Ground uses the nearest mapped landmark within three city tiles and defaults to Police Station elsewhere. These are representative Skirmish layouts, not exact interiors fitted to the city footprint. Click **Mega-Primus** or press **Esc** to return to your city camera.
 
-Browse [48 ground tilesets](ground/README.md), including [Robot Factory](https://khallmark.github.io/xcomapoc-3d-map/ground/#23/01/3), [Procreation Park](https://khallmark.github.io/xcomapoc-3d-map/ground/#11/11/3) and [X-COM Base](https://khallmark.github.io/xcomapoc-3d-map/ground/#37/plan0/4). Drag to rotate, Shift-drag to pan and use the floor buttons to cut away roofs. **Mesh** shows the models without their paint. The URL tracks the tileset, layout and floor.
+Browse [48 ground tilesets](ground/README.md), including [Robot Factory](https://khallmark.github.io/xcomapoc-3d-map/ground/#23/01/3), [Procreation Park](https://khallmark.github.io/xcomapoc-3d-map/ground/#11/11/3) and [X-COM Base](https://khallmark.github.io/xcomapoc-3d-map/ground/#37/plan0/4). Drag to rotate, Shift-drag to pan and use the floor buttons to cut away roofs. **Mesh** shows the models without their paint. **Compare** lets you slide between the original sprites and the 3D reconstruction. The URL tracks the tileset, layout and floor.
 
 ## Run the public version locally
 
@@ -21,11 +21,15 @@ node pages.mjs scenes _site
 python3 -m http.server --directory _site --bind 127.0.0.1 8000
 ```
 
-Open the address printed by the server. No install, disc, API keys or external asset host required. In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate the five cities and 48 ground scenes and publish only the contents of `_site` once Pages is enabled.
+Open the address printed by the server. This offline build uses the reduced ground scenes from Git, with 3D and Mesh controls. For full textures, Sprites and Compare, [build the full scenes](ground/README.md) or extract `ground-full.tar` from the `ground-v2` release into a new directory and pass that directory as the third argument to `pages.mjs`.
+
+In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate five cities and 48 ground scenes and publish only `_site`. The workflow checks the release archive's SHA-256 before unpacking it. Browsers fetch only the selected tileset from Pages.
+
+To withdraw the full ground artwork, delete the `ground-v2` release and run **Build and publish city explorer** on `main` again. Check the log for `Ground (reduced)` and verify that `ground/full-23.bin` no longer loads. This leaves the city and reduced ground scenes online. Copies people already downloaded and cached responses may remain.
 
 ## What's public
 
-The WebGL viewer comes from [OpenApoc](https://github.com/khallmark/OpenApoc). The city scenes contain exterior shapes, placements, reduced day and dusk colors sampled per face, a minimap boundary and camera presets. Ground scenes contain triangles, draw batches, placements and half-resolution RGB555 materials. Anything rendered by a browser can be copied, including the visible layouts. These files do not contain the original sprite sheets, game maps in their original format, collision tables, executables or building records. Some hidden faces are inferred from symmetry. The flight demo runs independently of OpenApoc and uses the skyline for clearance.
+The WebGL viewer comes from [OpenApoc](https://github.com/khallmark/OpenApoc). The city scenes contain exterior shapes, placements, reduced day and dusk colors sampled per face, a minimap boundary and camera presets. Ground scenes contain triangles, draw batches and placements. Git stores half-resolution RGB555 materials. The separate full release includes full-resolution RGBA textures with the original sprite artwork and drawing order. Anything rendered by a browser can be copied. Neither build includes the CD image, original map files, collision tables, executables or building records. Some hidden faces are inferred from symmetry. The flight demo runs independently of OpenApoc and uses the skyline for clearance.
 
 ## Rebuild geometry privately
 

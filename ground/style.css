@@ -29,8 +29,23 @@ button[aria-pressed=true], button[aria-pressed=true]:hover:not(:disabled) { back
   #city ~ #modes { order: 2; margin: 0 0 0 auto; }
   #city ~ #layout { width: 39%; }
 }
-@media(max-width: 600px) and (min-height: 501px) {
+@media(max-width: 770px) and (min-height: 501px) {
   #city ~ #location { flex-basis: 50%; }
+}
+@media(max-width: 1380px) {
+  #city + #brand { display: none; }
+}
+@media(max-width: 950px) {
+  #modes svg { display: none; }
+  #modes button, #city { padding: 0 6px; font-size: 12px; min-height: 34px; }
+}
+@media(max-width: 370px) {
+  #modes button, #city { padding: 0 3px; }
+}
+@media(max-width: 350px) {
+  #modes button, #city { font-size: 11px; }
+  #camera button { gap: 3px; }
+  #camera i { margin: 0; }
 }
 @media(max-height: 500px) {
   #city { font-size: 12px; padding: 4px; }
