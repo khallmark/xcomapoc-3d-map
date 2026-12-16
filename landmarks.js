@@ -24,7 +24,7 @@ if(number===1){
   57:[2612,460,42,272,226,45,30],25:[2288,2720,66,485,360,45,31]
  });
 }else{
- for(const [key,tile] of Object.entries({3:204,38:161,50:234,52:401,53:319,62:362,57:694,
+ for(const [key,tile] of Object.entries({3:204,38:161,50:246,52:401,53:319,62:362,57:694,
                                          20:573,25:908,37:832,2:145,9:652,44:527,30:926,35:417})){
   const lot=footprints[layout.indexOf(tile)%10000]-1;
   if(lot>=0)frameLot(key,lot);
