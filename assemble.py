@@ -111,7 +111,7 @@ def assemble(cd):
     root = Path(__file__).resolve().parent
     page = (root / "explore.template").read_text(encoding="utf-8")
     for name in ("private", "surface", "modules", "buildings", "districts", "vegetation", "transit",
-                 "landmarks", "geometry", "lighting", "renderer", "craft", "physics", "flight", "sprites", "camera"):
+                 "landmarks", "geometry", "lighting", "renderer", "craft", "physics", "flight", "sprites", "battle", "camera"):
         source = (root / f"{name}.js").read_text(encoding="utf-8")
         page = page.replace(f"/*{name}*/", source)
     page = page.replace("TUBE_PORTS", json.dumps(ports.tolist()))

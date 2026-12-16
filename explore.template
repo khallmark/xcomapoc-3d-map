@@ -36,6 +36,12 @@
       #ground:not([hidden]){display:flex;gap:6px;align-items:center;color:#ffce87;padding:0 10px}#ground svg{margin:0}
       #roster{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#ffce87;text-decoration:none;padding:0 10px;min-height:36px;border-radius:5px}#roster:hover{background:#2a465d}#roster svg{width:19px;stroke:currentColor;stroke-width:1.65;fill:none}
       @media(max-width:420px){#roster{padding:0 6px;font-size:12px}#roster svg{display:none}}
+      #battle{display:flex;gap:6px;align-items:center;color:#ff9f8a}#battle svg{margin:0;fill:currentColor;stroke:none}#battle[aria-pressed=true]{color:#2a0d08;background:#ff9f8a}
+      #battlePanel{position:fixed;left:50%;transform:translateX(-50%);flex-wrap:wrap;justify-content:center;max-width:calc(100% - 20px);gap:4px}
+      #battlePanel input{width:clamp(110px,26vw,320px);accent-color:#ff9f8a;touch-action:manipulation}
+      #battlePanel select{width:auto;min-height:36px}#battleTime{font:12px ui-monospace,monospace;min-width:19ch;color:#ffd3c8;padding:0 4px}#battleSeed{font-size:11px;color:#8aa0b2;padding:0 4px}
+      .fighting #hint{display:none}
+      @media(max-width:600px){#battlePanel button{padding:0 8px}#battleSeed{display:none}#battleTime{min-width:0;flex-basis:100%;text-align:center}}
       #fly svg{margin:0}.airborne :is(header,footer,#hint){display:none}
       #cockpit{position:fixed;inset:0;touch-action:none;cursor:grab;background:linear-gradient(#08142350,transparent 18%,transparent 75%,#06132666)}
       #cockpit:active{cursor:grabbing}#cockpit svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -174,6 +180,7 @@
             >Orbit
           </button>
           <button id="fly" title="Ride a Hoverbike or Valkyrie in first person"><svg viewBox="0 0 24 24"><path d="M2 16 12 3l10 13-10-4zM8 18l4-2 4 2"/></svg>Fly</button>
+          <button id="battle" aria-pressed="false" title="Replay a city battle: ship weapons, explosions and building collapse"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 6.2L21 9l-5 4.3L17.5 20 12 16.6 6.5 20 8 13.3 3 9l6.6-.8z"/></svg>Battle</button>
           <button id="ground" hidden title="Explore ground missions"><svg viewBox="0 0 24 24"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Ground</button>
         </div>
         <div class="bar" id="tools">
@@ -196,6 +203,17 @@
         </div>
       </section>
     </footer>
+    <div id="battlePanel" class="bar" hidden role="group" aria-label="City battle replay">
+      <button id="battlePlay" aria-pressed="false" title="Play or pause (Space)">Play</button
+      ><button id="replay" title="Replay from the start">Replay</button
+      ><button id="battleReset" title="Reset to the intact city at 0 s">Reset</button>
+      <input id="scrub" type="range" min="0" max="34" step="0.05" value="0" aria-label="Battle time">
+      <span id="battleTime" aria-live="off"></span>
+      <select id="battleCam" aria-label="Battle camera"><option value="wide">Wide</option><option value="close">Tower</option><option value="crash">Crash site</option><option value="free">Free</option></select>
+      <button id="before" aria-pressed="false" title="Toggle the undamaged city at the same moment (B)">Before</button>
+      <span id="battleSeed"></span>
+      <button id="battleExit" class="icon" aria-label="Close battle" title="Close battle (Esc)">✕</button>
+    </div>
     <div id="hint">
       <b>Drag</b> to pan<span>/</span><b>Right-drag</b> to orbit &amp; tilt<span>/</span><b>Scroll</b> to
       zoom<span>/</span><b>Double-click</b> to focus<span>/</span><b>F</b> to compare
@@ -278,6 +296,7 @@
        /*physics*/
        /*flight*/
        /*sprites*/
+       /*battle*/
        /*camera*/
       }
       // Safari can evict the drawing context while the tab is in the background.

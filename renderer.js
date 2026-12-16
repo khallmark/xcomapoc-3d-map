@@ -40,17 +40,32 @@ vec4 modelData(int index){return texelFetch(models,ivec2(index%2048,index/2048),
 out vec3 world;
 out vec2 uv;
 flat out vec4 tile;
+// Battle damage per placement: soot, collapse progress and a seed. A falling
+// building leans away from its seed direction and settles into a rubble heap.
+flat out vec3 harm;
+vec3 collapse(vec3 v,vec3 h){
+ float c=h.y,above=max(v.z,0.);
+ float n=fract(sin(dot(floor(v.xy*.3)+h.z*31.,vec2(12.9898,78.233)))*43758.545);
+ float rubble=min(above,2.+6.*n+.06*above);
+ vec2 lean=vec2(cos(h.z*6.2832),sin(h.z*6.2832));
+ v.xy+=lean*above*(.22*sin(3.1416*min(1.,c*1.3))+.1*c);
+ v.z=mix(v.z,rubble,c*step(0.,v.z));
+ return v;
+}
 void main(){
+ harm=vec3(0.);
  if(detail){
   vec4 vertex=cell,material=rect;
   if(sharedShapes&&!traffic){
    int id=int(cell.x)*2;
    vec4 pose=modelData(id);
-   int index=(gl_VertexID+int(modelData(id+1).x))*2;
+   vec4 state=modelData(id+1);harm=state.yzw;
+   int index=(gl_VertexID+int(state.x))*2;
    vertex=modelData(index);material=modelData(index+1);
    if(pose.w==1.)vertex.xy=vec2(-vertex.y,vertex.x);
    if(pose.w==2.)vertex.xy=-vertex.xy;
    if(pose.w==3.)vertex.xy=vec2(vertex.y,-vertex.x);
+   if(harm.y>0.)vertex.xyz=collapse(vertex.xyz,harm);
    vertex.xyz+=pose.xyz;
   }
   world=vertex.xyz;uv=material.xy;tile=vec4(vertex.w,-2.,material.zw);
@@ -88,7 +103,18 @@ flat in vec4 tile;
 uniform int style;
 uniform bool upscale,unpainted;
 uniform sampler2D atlas,shadows;
+flat in vec3 harm;
+// Battle scars (center, radius), their bounds, and short-lived explosion lights.
+uniform vec4 blasts[64],blastBox,glows[8];
+uniform vec3 glowColors[8];
+uniform int blastCount,glowCount;
+uniform float battleTime;
 out vec4 color;
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise2(vec2 p){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+1.),f.x),f.y);
+}
 vec2 lookup(float id){return vec2(mod(id,32.)*80.,floor(id/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));}
 // Reconstruct between texel centers in sprite space. Favor the diagonal whose
 // endpoints agree, falling back to bilinear on flat areas or ambiguous dithering.
@@ -197,6 +223,22 @@ void main(){
  // The camera basis is left-handed. This order faces the viewer even on
  // two-sided panels, independently of the model's triangle winding.
  vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
+ // Scorch marks follow the surface: walls use height, roofs use the plan.
+ float scorch=0.,grain=0.;
+ if(blastCount>0&&all(greaterThan(world.xy,blastBox.xy))&&all(lessThan(world.xy,blastBox.zw))){
+  vec2 q=abs(normal.z)>.7?world.xy:vec2(world.x+world.y,world.z);
+  grain=.6*noise2(q*.45)+.4*noise2(q*1.7);
+  for(int i=0;i<64;i++){
+   if(i>=blastCount)break;
+   vec4 b=blasts[i];
+   vec3 d=world-b.xyz;
+   float r=length(d)/b.w+.45*(grain-.5);
+   if(r>1.)continue;
+   scorch=max(scorch,1.-smoothstep(.3,1.,r));
+   // Large hits punch through walls. Detail meshes are hollow shells.
+   if(tile.y==-2.&&b.w>=7.&&abs(normal.z)<.6&&world.z>6.&&r<.3)discard;
+  }
+ }
  vec3 rgb;
  if(traffic){
   rgb=vec3(tile.x,uv);
@@ -231,6 +273,21 @@ void main(){
    vec4 old=texelFetch(atlas,ivec2(lookup(tile.x)),0);
    if(old.a>.5)rgb=old.rgb;
   }
+ }
+ if(harm.x>0.){
+  float soot=noise2(vec2((world.x+world.y)*.3,world.z*.04+harm.z*9.));
+  rgb*=1.-harm.x*(.18+.45*soot)-.5*harm.y;
+ }
+ if(scorch>0.){
+  rgb*=1.-.88*scorch;
+  float ember=smoothstep(.6,.95,grain)*pow(scorch,3.);
+  rgb+=vec3(1.,.36,.07)*ember*(.55+.45*sin(battleTime*6.+world.x*.7+world.z));
+ }
+ for(int i=0;i<8;i++){
+  if(i>=glowCount)break;
+  vec3 l=glows[i].xyz-world;
+  float d=length(l),f=max(0.,1.-d/glows[i].w);
+  rgb+=glowColors[i]*f*f*(.3+.7*max(0.,dot(normal,l/max(d,.001))));
  }
  if(flight){
   vec3 mist=dusk?vec3(.99,.66,.49):vec3(.77,.89,.96);
@@ -290,6 +347,7 @@ gl.useProgram(movingProgram);
 gl.uniform1i(gl.getUniformLocation(movingProgram,'sunDepth'),2);
 gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
 gl.enable(gl.CULL_FACE);
+let modelTexture;
 function uploadMesh(){
  const vertices=new Uint16Array(rectangles.length*4),indices=new Uint32Array(rectangles.length/8*6);
  for(let i=0;i<rectangles.length/8;i++){
@@ -321,11 +379,13 @@ if(sharedShapes){
  for(const [id,{shape,first,n,x,y,z,k}] of instances.entries()){
   ids.fill(id,first,first+n);
   // gl_VertexID stays absolute even when the camera skips hidden ranges.
-  data.set([x,y,z,k,shapes.get(shape)-first],id*8);
+  instances[id].offset=shapes.get(shape)-first;
+  data.set([x,y,z,k,instances[id].offset],id*8);
  }
  gl.bufferData(gl.ARRAY_BUFFER,ids,gl.STATIC_DRAW);
  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.UNSIGNED_SHORT,false,0,0);
- gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+ modelTexture=gl.createTexture();
+ gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,modelTexture);
  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,2048,rows);
  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,2048,rows,gl.RGBA,gl.FLOAT,data);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
@@ -369,16 +429,23 @@ function uploadShadow(unit,bytes){
 let cityShade,comparisonShade;
 // Static scene: draw both sets of triangles from the sun just once. Unlike
 // the height field, this leaves space for light to pass under raised spans.
+// Battle damage bakes again into the same texture and framebuffer.
+let sunTexture,sunFrame;
 function bakeSun(){
- const size=3376,depth=gl.createTexture(),frame=gl.createFramebuffer();
- gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
- gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,size,size);
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
- gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
- gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,depth,0);
- gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
- if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Cannot create the sun shadow map.');
+ const size=3376;
+ gl.activeTexture(gl.TEXTURE2);
+ if(!sunTexture){
+  sunTexture=gl.createTexture();sunFrame=gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D,sunTexture);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,size,size);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,sunFrame);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunTexture,0);
+  gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Cannot create the sun shadow map.');
+ }
+ gl.bindFramebuffer(gl.FRAMEBUFFER,sunFrame);
  gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(uniform('sunDepth'),2);
  gl.viewport(0,0,size,size);gl.clear(gl.DEPTH_BUFFER_BIT);
  gl.disable(gl.CULL_FACE);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.25,6);
@@ -388,7 +455,7 @@ function bakeSun(){
  gl.drawArrays(gl.TRIANGLES,0,vertexCount);
  gl.bindVertexArray(null);gl.uniform1i(uniform('detail'),0);gl.uniform1i(uniform('casting'),0);
  gl.enable(gl.CULL_FACE);gl.disable(gl.POLYGON_OFFSET_FILL);
- gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(frame);
- gl.bindTexture(gl.TEXTURE_2D,depth);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ gl.bindTexture(gl.TEXTURE_2D,sunTexture);
 }
 bakeSun();

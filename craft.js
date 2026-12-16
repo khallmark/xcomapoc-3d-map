@@ -15,7 +15,7 @@ function makeFleet(){
   p=vertex.xyz;material=int(vertex.w);
   n=pose*normal;
   vec3 world=origin+pose*p*vec3(1.,1.,sqrt(1.5));
-  eye=(center-world)*vec3(1.,1.,sqrt(2./3.));
+  eye=flight?(center-world)*vec3(1.,1.,sqrt(2./3.)):vec3(angle.xy*angle.w,angle.z)*100.;
   gl_Position=project(world);
  }`,`#version 300 es
  precision highp float;
