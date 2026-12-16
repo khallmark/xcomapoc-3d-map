@@ -40,6 +40,9 @@ async function loadSprites(){
  return image;
 }
 /*surface*/
+function uploadPaint(palette){
+ gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,atlasWidth,atlasHeight,gl.RGBA,gl.UNSIGNED_BYTE,paint(palette));
+}
 const outside=Array.from(layout.subarray(0,10000),t=>t>=169&&t<=174);
 function pickSurface(bx,by,dx,dy,hit){
  const steps=Math.ceil(480*Math.max(1,Math.abs(dx),Math.abs(dy)));

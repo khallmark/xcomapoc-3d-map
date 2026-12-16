@@ -19,4 +19,5 @@ for(let x=1;x<3200;x++)for(let k=x;k<height.length;k+=3200){
 }
 return shade;
 }
-const shade=skyline(height);
+// Only the offline model needs the skyline before lighting is switched off.
+const shade=sharedShapes?null:skyline(height);

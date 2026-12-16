@@ -287,7 +287,13 @@
         $('loading').textContent='Restoring the 3D view…';
         $('loading').hidden=false;
       });
-      city.addEventListener('webglcontextrestored',()=>location.reload());
+      // Safari can restore every tab together after a GPU process restart.
+      // Rebuilding all cities at once can immediately exhaust memory again.
+      function restoreCity(){
+        if(!document.hidden)location.reload();
+        else document.addEventListener('visibilitychange',restoreCity,{once:true});
+      }
+      city.addEventListener('webglcontextrestored',restoreCity);
       const district=$('district'),url=new URL(location.href),choice=url.searchParams.get('map');
       district.value=/^[1-5]$/.test(choice)?choice:'1';
       const label=district.selectedOptions[0].textContent;
@@ -295,7 +301,10 @@
       document.title=`Mega-Primus · ${label}`;
       // A navigation releases the old map's WebGL buffers before allocating the next city.
       district.onchange=()=>{url.searchParams.set('map',district.value);url.searchParams.delete('view');url.hash='';location.assign(url)};
-      start(+district.value).catch(e=>{$('loading').hidden=false;$('loading').textContent=e.message;console.error(e)});
+      start(+district.value).catch(e=>{
+        if(gl?.isContextLost())return;
+        $('loading').hidden=false;$('loading').textContent=e.message;console.error(e);
+      });
     </script>
   </body>
 </html>

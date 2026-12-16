@@ -64,8 +64,8 @@ function drawCity(w,h,width,height,fast){
   const far=(r-depth)*c-mid*t+half*Math.abs(t);
   return far>0&&side<=r+far*w/(2*focal)&&Math.abs(mid*c-depth*t)<=r*Math.abs(t)+half*c+far*h/(2*focal);
  }
- if(style&&!comparisonShade)comparisonShade=upload(3,'shadows',3200,3200,referenceShadows());
- gl.uniform1i(uniform('shadows'),style?3:1);
+ if(style)comparisonShade??=uploadShadow(3,referenceShadows());
+ gl.uniform1i(uniform('shadows'),style?3:cityShade?1:0);
  let first=-1,end=0;
  function flush(){
   if(first<0)return;
@@ -165,16 +165,14 @@ const lighting=$('lighting');
 gl.uniform1i(uniform('lighting'),1);
 lighting.onclick=()=>{
  const on=lighting.getAttribute('aria-pressed')!=='true';
+ if(!on)cityShade??=uploadShadow(1,shade??skyline(height));
  lighting.setAttribute('aria-pressed',on);gl.uniform1i(uniform('lighting'),on);update();
 };
 $('dusk').onclick=()=>{
  const dusk=$('dusk').getAttribute('aria-pressed')!=='true';
  $('dusk').setAttribute('aria-pressed',dusk);
  gl.uniform1i(uniform('dusk'),dusk);
- const palette=dusk?evening:colors;
- gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
- gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,atlasWidth,atlasHeight,gl.RGBA,gl.UNSIGNED_BYTE,paint(palette));
- gl.generateMipmap(gl.TEXTURE_2D);update();
+ repaint(dusk?evening:colors);update();
 };
 for(const id of ['pan','orbit'])$(id).onclick=()=>{
  turn=id==='orbit';city.classList.toggle('turn',turn);
@@ -218,7 +216,7 @@ window.onkeydown=e=>{
 };
 window.onresize=()=>{if(!divider.hidden)slide(split);update()};
 document.addEventListener('visibilitychange',()=>{
- if(!document.hidden&&!gl.isContextLost())flying?refreshFlight():update();
+ if(!document.hidden&&$('loading').hidden&&!gl.isContextLost())flying?refreshFlight():update();
 });
 for(const option of [...$('go').options])if(option.value&&option.value!=='center'&&!views[option.value])option.remove();
 const initial=location.hash.slice(1);
