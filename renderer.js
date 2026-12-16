@@ -139,7 +139,7 @@ vec4 surfaceSample(vec2 coord,vec2 size){
  float footprint=sqrt(max(dot(dx,dx),dot(dy,dy)));
  // Fade into the existing mip chain before a screen pixel covers a whole texel.
  if(footprint<=.4)return vec4(reconstruct(coord),texelFetch(atlas,ivec2(coord),0).a);
- vec4 filtered=textureLod(atlas,coord/size,log2(footprint)+.2);
+ vec4 filtered=textureLod(atlas,coord/size,log2(footprint)-.22);
  if(footprint<1.)filtered.rgb=mix(reconstruct(coord),filtered.rgb,smoothstep(.4,1.,footprint));
  return filtered;
 }
@@ -185,17 +185,17 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  if(passView==6)return indirect;
  vec3 sun=normalize(toSun);
  vec3 p=lightSpace(vec3(world.xy,receiver));
- float visibility=.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
-                       textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)));
+ float visibility=${window.touchGPU?'texture(sunDepth,p)':`.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
+                       textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)))`};
  float glass=smoothstep(.14,.43,paint.b-paint.r)*smoothstep(.26,.64,paint.b);
  float leaf=smoothstep(.015,.12,paint.g-max(paint.r,paint.b));
  float road=step(.96,n.z)*(1.-smoothstep(20.,25.,world.z))*(1.-leaf);
  float metal=max(smoothstep(.45,.85,min(paint.r,paint.b)),smoothstep(.24,.52,paint.r-paint.b))*(1.-road);
  float puddles=wet*road*(.81+.12*sin(world.x*.72+sin(world.y*.6))+.07*sin(world.y*2.7));
- albedo*=1.-.41*puddles;
- N=normalize(mix(N,n,puddles));
+ albedo*=1.-.21*puddles;
+ N=normalize(mix(N,n,.68*puddles));
  if(passView==7)return vec3(metal+road*.6,leaf,glass+road*.6);
- surfaceInfo=vec4(N*.5+.5,max(.62*puddles,.38*glass+.19*metal));
+ surfaceInfo=vec4(N*.5+.5,max(.38*puddles,.29*glass+.13*metal));
  float gloss=max(glass,.68*metal);
  vec3 sky=mix(vec3(.57,.63,.73),vec3(.36,.41,.59),evening)+.09*N.z;
  vec3 key=mix(vec3(.54,.45,.32),vec3(1.18,.62,.23),evening);
@@ -232,13 +232,14 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  if(passView==4)return emission;
  rgb+=night*emission;
  float distanceToEye=flight?length(center-world):max(0.,125.+dot(center-world,eye));
- float fog=1.-exp(-distanceToEye*(flight?.00166:.00021)*(1.+wet*1.45));
+ float fog=1.-exp(-max(0.,distanceToEye-75.)*(flight?.00166:.00021)*(1.+wet*1.45));
  rgb=mix(rgb,mix(vec3(.67,.78,.86),vec3(.105,.17,.29),night),fog);
  // Integrate the last stretch of the viewing ray up to the visible surface.
- if(night>0.){
+ if(night>0. && world.z<20.){
   float scatter=0.;
-  float stride=min(4.,distanceToEye/12.);
-  for(int i=0;i<12;i++){
+  const int samples=${window.touchGPU?5:12};
+  float stride=min(32.,distanceToEye)/float(samples);
+  for(int i=0;i<samples;i++){
    vec3 pos=world+eye*(float(i)+.5)*stride;
    ivec2 index=ivec2(pos.xy/8.);
    vec4 l=texelFetch(street,index,0)*255.;
@@ -249,6 +250,8 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
    }
   }
   rgb+=night*vec3(1.,.76,.42)*scatter*stride*(.006+wet*.012);
+ }
+ if(night>0. && distance(world.xy,beacon)<300.){
   // Nearest approach of this camera ray to the searchlight above the landmark.
   vec3 axis=normalize(vec3(.48,-.25,1.)),origin=vec3(beacon,80.);
   vec3 side=cross(eye,axis),rel=origin-world;
@@ -429,7 +432,7 @@ if(sharedShapes){
  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.UNSIGNED_SHORT,false,0,0);
  gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,2048,rows);
- gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,2048,rows,gl.RGBA,gl.FLOAT,data);
+ window.uploadRows(gl,2048,rows,gl.RGBA,gl.FLOAT,data);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
  for(const p of [movingProgram,program]){
@@ -446,9 +449,11 @@ if(sharedShapes){
 gl.bindVertexArray(null);
 let activeProgram=program;
 const uniform=name=>gl.getUniformLocation(activeProgram,name);
+const paintType=sharedShapes?gl.UNSIGNED_SHORT_4_4_4_4:gl.UNSIGNED_BYTE;
 function upload(unit,name,w,h,bytes){
  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
- gl.texImage2D(gl.TEXTURE_2D,0,unit?gl.R8:gl.RGBA8,w,h,0,unit?gl.RED:gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+ gl.texStorage2D(gl.TEXTURE_2D,unit?1:4,unit?gl.R8:sharedShapes?gl.RGBA4:gl.RGBA8,w,h);
+ window.uploadRows(gl,w,h,unit?gl.RED:gl.RGBA,unit?gl.UNSIGNED_BYTE:paintType,bytes);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,unit?gl.LINEAR:gl.NEAREST);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,unit?gl.LINEAR:gl.LINEAR_MIPMAP_LINEAR);
  for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
@@ -473,10 +478,9 @@ gl.uniform2f(uniform('beacon'),views[1][0],views[1][1]);
 gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
 gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,400,400,0,gl.RGBA,gl.UNSIGNED_BYTE,lights);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.uniform1i(uniform('street'),7);
-upload(1,'shadows',3200,3200,shade);
-let comparisonShade;
+let comparisonShade,skylineTexture;
 function createSun(){
- const size=3376,depth=gl.createTexture(),frame=gl.createFramebuffer();
+ const size=window.touchGPU?2048:3376,depth=gl.createTexture(),frame=gl.createFramebuffer();
  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
  gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,size,size);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
@@ -546,7 +550,8 @@ void main(){
 const glowTexture=gl.createTexture(),glowFrame=gl.createFramebuffer();
 let glowW,glowH;
 function bloom(strength){
- const w=Math.ceil(city.width/2),h=Math.ceil(city.height/2);
+ const divisor=window.touchGPU?4:2;
+ const w=Math.ceil(city.width/divisor),h=Math.ceil(city.height/divisor);
  gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,glowTexture);
  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,glowFrame);
  if(w!==glowW || h!==glowH){

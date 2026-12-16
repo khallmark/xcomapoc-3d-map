@@ -451,7 +451,7 @@ void main(){
 export function renderer(canvas) {
     // Idle frames keep the opaque depth buffer. Only the glass and
     // emitted light change, and neither writes depth in shaded mode.
-    const gl = canvas.getContext('webgl2', {alpha:true, antialias:true, preserveDrawingBuffer:true});
+    const gl = canvas.getContext('webgl2', {alpha:true, antialias:!window.touchGPU, preserveDrawingBuffer:true});
     if (!gl) throw Error('WebGL 2 is unavailable. Enable hardware acceleration and reload.');
     function link(fs, vs=vertex) {
         const program = gl.createProgram();
@@ -498,7 +498,7 @@ export function renderer(canvas) {
     gl.useProgram(caster.program);
     gl.uniform1i(caster.casting, true);
     gl.useProgram(uniforms.program);
-    const depth = gl.createTexture(), shadow = gl.createFramebuffer(), resolution = 1536;
+    const depth = gl.createTexture(), shadow = gl.createFramebuffer(), resolution = window.touchGPU ? 1024 : 1536;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, depth);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, resolution, resolution);
@@ -525,15 +525,17 @@ export function renderer(canvas) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     }
+    const materials = gl.createTexture();
     function setAtlas({vertices: data, atlas}) {
         upload(vertices, data);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
         gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
         gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 32, 24);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.width, atlas.height, 0,
-                      gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels);
+                      gl.RGBA, gl.UNSIGNED_BYTE, null);
+        window.uploadRows(gl, atlas.width, atlas.height, gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels);
         gl.generateMipmap(gl.TEXTURE_2D);
-        window.materialMap(gl,atlas.width,atlas.height,atlas.pixels);
+        window.materialMap(gl,atlas.width,atlas.height,atlas.pixels,null,materials);
     }
     let map, shadowKey, solid, glass, lifts, savedView;
     function setMap(scene) {
@@ -588,7 +590,8 @@ export function renderer(canvas) {
     function draw(camera, time) {
         if (!map) return;
         const {yaw, pitch, zoom, x, y, level, solo, walls, mode, split} = camera;
-        const w = canvas.clientWidth, h = canvas.clientHeight, ratio = Math.min(devicePixelRatio, 2);
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        const ratio = Math.min(devicePixelRatio, 2, window.touchGPU ? Math.sqrt(1600000/(w*h)) : 2);
         if (canvas.width !== Math.round(w*ratio) || canvas.height !== Math.round(h*ratio)) {
             canvas.width = Math.round(w*ratio);
             canvas.height = Math.round(h*ratio);
