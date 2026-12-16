@@ -281,6 +281,10 @@ function link(vertex,fragment){
  gl.linkProgram(result);if(!gl.getProgramParameter(result,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(result));
  return result;
 }
+// All three vertices carry the same flat material. Let Metal use the first
+// without rewriting millions of indices (WebKit bug 289601).
+const provoking=gl.getExtension('WEBGL_provoking_vertex');
+if(provoking)provoking.provokingVertexWEBGL(provoking.FIRST_VERTEX_CONVENTION_WEBGL);
 const program=link(vs,fs),movingProgram=link(vs,movingFS);
 gl.useProgram(movingProgram);
 gl.uniform1i(gl.getUniformLocation(movingProgram,'sunDepth'),2);
@@ -340,18 +344,29 @@ if(sharedShapes){
 gl.bindVertexArray(null);
 let activeProgram=program;
 const uniform=name=>gl.getUniformLocation(activeProgram,name);
-function upload(unit,name,w,h,bytes){
- gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
- gl.texImage2D(gl.TEXTURE_2D,0,unit?gl.R8:gl.RGBA8,w,h,0,unit?gl.RED:gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+function texture(unit){
+ const result=gl.createTexture();
+ gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,result);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,unit?gl.LINEAR:gl.NEAREST);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,unit?gl.LINEAR:gl.LINEAR_MIPMAP_LINEAR);
  for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
- if(!unit){gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,3);gl.generateMipmap(gl.TEXTURE_2D)}
- gl.uniform1i(uniform(name),unit);
- return gl.getParameter(gl.TEXTURE_BINDING_2D);
+ return result;
 }
-const atlas=upload(0,'atlas',atlasWidth,atlasHeight,paint());upload(1,'shadows',3200,3200,shade);
-let comparisonShade;
+const atlas=texture(0);
+gl.texStorage2D(gl.TEXTURE_2D,4,gl.RGBA8,atlasWidth,atlasHeight);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,3);
+function repaint(palette){
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,atlas);
+ uploadPaint(palette);
+ gl.generateMipmap(gl.TEXTURE_2D);
+}
+repaint(colors);
+function uploadShadow(unit,bytes){
+ const result=texture(unit);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,3200,3200,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
+ return result;
+}
+let cityShade,comparisonShade;
 // Static scene: draw both sets of triangles from the sun just once. Unlike
 // the height field, this leaves space for light to pass under raised spans.
 function bakeSun(){

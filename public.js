@@ -12,14 +12,19 @@ async function loadSprites(){
 const {surface,instances,outside,views}=decodeScene(await fetchScene('city'));
 const atlasWidth=4096,atlasHeight=surface.length/atlasWidth;
 const colors=12,evening=0;
-function paint(shift=colors){
- const rgba=new Uint8Array(surface.length*4);
- for(let i=0;i<surface.length;i++){
-  const rgb=surface[i]>>shift;
-  rgba[4*i]=17*((rgb>>8)&15);rgba[4*i+1]=17*((rgb>>4)&15);rgba[4*i+2]=17*(rgb&15);
-  rgba[4*i+3]=255;
+// A second full RGBA sheet costs up to 27 MiB before WebKit copies it to
+// the GPU. Reuse one strip for both initial rendering and palette changes.
+const strip=new Uint8Array(64*atlasWidth*4);
+function uploadPaint(shift){
+ for(let y=0;y<atlasHeight;y+=64){
+  const rows=Math.min(64,atlasHeight-y),start=y*atlasWidth;
+  for(let i=0;i<rows*atlasWidth;i++){
+   const rgb=surface[start+i]>>shift;
+   strip[4*i]=17*((rgb>>8)&15);strip[4*i+1]=17*((rgb>>4)&15);strip[4*i+2]=17*(rgb&15);
+   strip[4*i+3]=255;
+  }
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,atlasWidth,rows,gl.RGBA,gl.UNSIGNED_BYTE,strip.subarray(0,rows*atlasWidth*4));
  }
- return rgba;
 }
 // All public surfaces are triangles, including streets and terrain.
 const sharedShapes=true;
