@@ -1,4 +1,4 @@
-# Explicit allowlist. Never add a local CD, offline HTML, captures or extracted data.
+# Explicit allowlist. Keep the CD, offline HTML, working captures and extracted data private.
 /*
 !/.gitignore
 !/.github/
@@ -12,6 +12,7 @@
 !/*.mjs
 !/assemble.py
 !/explore.template
+!/preview.jpg
 !/scenes/
 /scenes/*
 !/scenes/city-[1-5].bin
@@ -22,5 +23,6 @@
 !/ground/*.mjs
 !/ground/assemble.py
 !/ground/index.html
+!/ground/preview.jpg
 !/ground/style.css
 !/ground/README.md
