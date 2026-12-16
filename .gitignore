@@ -37,7 +37,7 @@
 /vehicles/*
 !/vehicles/*.js
 !/vehicles/*.mjs
-!/vehicles/assemble.py
+!/vehicles/*.py
 !/vehicles/index.html
 !/vehicles/style.css
 !/vehicles/README.md
