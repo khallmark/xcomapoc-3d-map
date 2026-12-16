@@ -56,6 +56,7 @@ function pause(on){
  paused=on;$('hold').textContent=paused?'Resume':'Pause';refreshFlight();
 }
 $('fly').onclick=()=>{
+ if(lightingPass){$('passes').selectedIndex=0;$('passes').onchange()}
  fleet??=makeFleet();frames=frameTime=0;
  previousView=[X,Y,Z,angle,tilt,s,fit,modes.findIndex(b=>b.getAttribute('aria-pressed')==='true')];
  clearTimeout(settle);queued=fit=false;flying=true;pointers.clear();lastTap=null;
@@ -173,13 +174,14 @@ function useFleet(x,y,z,a,t,focal,dusk){
  activeProgram=fleet.shader;gl.useProgram(activeProgram);gl.bindVertexArray(fleet.vao);
  gl.uniform1i(uniform('flight'),1);gl.uniform1i(uniform('dusk'),dusk);
  gl.uniform1i(uniform('studio'),!hangar.hidden);
+ gl.uniform1f(uniform('moonlight'),hangar.hidden?clamp((sunHour-17)/2,0,1):0);
  gl.uniform1f(uniform('time'),clock);gl.uniform3f(uniform('center'),x,y,z);
  gl.uniform4f(uniform('angle'),Math.cos(a),Math.sin(a),Math.sin(t),Math.cos(t));
  gl.uniform2f(uniform('scale'),2*focal/innerWidth,2*focal/innerHeight);
 }
 function drawPatrol(focal){
  const horizon=Math.round(innerHeight/2-focal*Math.tan(tilt)),dusk=$('dusk').getAttribute('aria-pressed')==='true';
- city.style.background=`linear-gradient(${dusk?'#342957':'#2876b2'} ${horizon-focal*.65}px,${dusk?'#fca87d':'#c4e3f5'} ${horizon}px)`;
+ city.style.background=sunHour>=18?`linear-gradient(#050c20,#1b2b4a ${horizon}px)`:`linear-gradient(${dusk?'#342957':'#2876b2'} ${horizon-focal*.65}px,${dusk?'#fca87d':'#c4e3f5'} ${horizon}px)`;
  const label=following?(rider.action==='Manual'?'Resuming':rider.action):'Manual';
  if($('phase').textContent!==label)$('phase').textContent=label;
  const bearing=Math.round((angle/rad-90)%360+360)%360;

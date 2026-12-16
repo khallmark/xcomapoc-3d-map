@@ -20,7 +20,7 @@ function plane(u,v,z=Z){
  const a=Math.cos(angle),b=Math.sin(angle),d=(v/s+(z-Z)*vertical(tilt))/Math.sin(tilt);
  return [X+b*u/s+a*d,Y-a*u/s+b*d];
 }
-let sunHour=21,lightingPass=0;
+let sunHour=21,lightingPass=0,raining=true;
 function draw(moving=false){
  queued=false;
  if(fit)s=fitScale();
@@ -43,12 +43,16 @@ function draw(moving=false){
 }
 function drawCity(w,h,width,height,fast){
  if(city.width!==width||city.height!==height){city.width=width;city.height=height}
+ const reflective=sunHour!==null && (!lightingPass || lightingPass===8);
+ if(reflective)beginReflections(width,height);
  gl.viewport(0,0,width,height); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=flying?Math.cos(tilt):vertical(tilt);
  const focal=Math.min(.82*w,Math.max(Math.min(.58*w,1.04*h),.86*h));
  const visibility=fast?Math.max(650*quality,Math.min(440,2*Z)):880;
- if(fast){
+ gl.uniform1f(uniform('wet'),raining?1:0);
+ if(fast && sunHour===null){
   activeProgram=movingProgram;gl.useProgram(activeProgram);
+  gl.uniform3f(uniform('toSun'),-1,.5,1);gl.uniform1f(uniform('evening'),-1);
   gl.uniform1f(uniform('visibility'),visibility);
   gl.uniform1i(uniform('lighting'),quality>.6&&lighting.getAttribute('aria-pressed')==='true');
   gl.uniform1i(uniform('dusk'),$('dusk').getAttribute('aria-pressed')==='true');
@@ -92,7 +96,8 @@ function drawCity(w,h,width,height,fast){
   gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
  }
  if(fast){activeProgram=program;gl.useProgram(program)}
- if(sunHour>17 && !lightingPass && !flying)bloom(Math.min(1,(sunHour-17)/2));
+ if(reflective)reflectScene(a,b,t,zoom,w,h);
+ if(sunHour>17 && !lightingPass)bloom(Math.min(1,(sunHour-17)/2));
 }
 function update(){
  if(flying)return;
@@ -251,7 +256,8 @@ if (!$('ground').hidden) {
   location.assign(target);
  };
 }
-window.study(true,(hour,pass)=>{
+window.study(true,(hour,pass,rain)=>{
+ raining=rain;
  lightingPass=pass;
  gl.uniform1i(uniform('passView'),pass);
  sunHour=hour;

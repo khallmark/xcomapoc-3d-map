@@ -264,6 +264,7 @@
     </div>
     <div id="loading" role="status">Building Mega-Primus…</div>
     <script>
+      /*study*/
       const $=id=>document.getElementById(id), city=$('city'), map=$('map');
       const gl=city.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'high-performance'});
       const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
@@ -278,6 +279,7 @@
        /*physics*/
        /*flight*/
        /*sprites*/
+       /*reflections*/
        /*camera*/
       }
       // Safari can evict the drawing context while the tab is in the background.

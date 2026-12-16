@@ -94,8 +94,12 @@ ${window.relief}
 uniform highp sampler3D voxels;
 uniform highp sampler2D street;
 uniform float night;
+uniform float wet;
+uniform highp sampler3D bounce;
+uniform vec2 beacon;
 uniform int passView;
-out vec4 color;
+layout(location=0) out vec4 color;
+layout(location=1) out vec4 surfaceInfo;
 vec2 lookup(float id){return vec2(mod(id,32.)*80.,floor(id/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));}
 // Reconstruct between texel centers in sprite space. Favor the diagonal whose
 // endpoints agree, falling back to bilinear on flat areas or ambiguous dithering.
@@ -176,13 +180,22 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  float overhead=textureLod(voxels,q+vec3(0,0,.075),1.).r;
  float ao=clamp(1.-.38*nearShade-.58*overhead,.38,1.);
  if(passView==3)return vec3(ao);
- vec3 eye=normalize(vec3(angle.xy*angle.w,angle.z));
+ vec3 eye=flight?normalize(center-world):normalize(vec3(angle.xy*angle.w,angle.z));
+ vec3 indirect=texture(bounce,q).rgb;
+ if(passView==6)return indirect;
  vec3 sun=normalize(toSun);
  vec3 p=lightSpace(vec3(world.xy,receiver));
  float visibility=.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
                        textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)));
  float glass=smoothstep(.14,.43,paint.b-paint.r)*smoothstep(.26,.64,paint.b);
- float metal=smoothstep(.45,.85,min(paint.r,paint.b));
+ float leaf=smoothstep(.015,.12,paint.g-max(paint.r,paint.b));
+ float road=step(.96,n.z)*(1.-smoothstep(20.,25.,world.z))*(1.-leaf);
+ float metal=max(smoothstep(.45,.85,min(paint.r,paint.b)),smoothstep(.24,.52,paint.r-paint.b))*(1.-road);
+ float puddles=wet*road*(.81+.12*sin(world.x*.72+sin(world.y*.6))+.07*sin(world.y*2.7));
+ albedo*=1.-.41*puddles;
+ N=normalize(mix(N,n,puddles));
+ if(passView==7)return vec3(metal+road*.6,leaf,glass+road*.6);
+ surfaceInfo=vec4(N*.5+.5,max(.62*puddles,.38*glass+.19*metal));
  float gloss=max(glass,.68*metal);
  vec3 sky=mix(vec3(.57,.63,.73),vec3(.36,.41,.59),evening)+.09*N.z;
  vec3 key=mix(vec3(.54,.45,.32),vec3(1.18,.62,.23),evening);
@@ -192,6 +205,7 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  vec3 moon=albedo*(vec3(.16,.225,.39)*ao+vec3(.16,.21,.32)*visibility*max(0.,dot(N,sun)));
  float fresnel=pow(1.-clamp(dot(eye,N),0.,1.),3.);
  vec3 rgb=mix(day,moon,night)+vec3(.38,.68,1.)*gloss*(.07+.42*fresnel);
+ rgb+=night*indirect*(.14+.46*albedo)*ao;
  // Only use the warm dusk ramp on vertical glazing. Break up large continuous panes by floor.
  float u=abs(n.x)>abs(n.y)?world.y:world.x;
  vec2 pane=vec2(u/5.,world.z/6.);
@@ -212,9 +226,39 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
   vec3 warm=vec3(1.,.66,.29);
   emission+=warm*head*1.2;
   rgb+=night*warm*(albedo+.07)*spot*beam*(.13+.81*max(0.,dot(N,normalize(delta))));
+  float shineRoad=max(0.,dot(reflect(-normalize(delta),N),eye));
+  rgb+=night*warm*puddles*pow(shineRoad,14.)*spot;
  }
  if(passView==4)return emission;
- return rgb+night*emission;
+ rgb+=night*emission;
+ float distanceToEye=flight?length(center-world):max(0.,125.+dot(center-world,eye));
+ float fog=1.-exp(-distanceToEye*(flight?.00166:.00021)*(1.+wet*1.45));
+ rgb=mix(rgb,mix(vec3(.67,.78,.86),vec3(.105,.17,.29),night),fog);
+ // Integrate the last stretch of the viewing ray up to the visible surface.
+ if(night>0.){
+  float scatter=0.;
+  float stride=min(4.,distanceToEye/12.);
+  for(int i=0;i<12;i++){
+   vec3 pos=world+eye*(float(i)+.5)*stride;
+   ivec2 index=ivec2(pos.xy/8.);
+   vec4 l=texelFetch(street,index,0)*255.;
+   float h=l.z-pos.z;
+   if(l.w>0. && h>0. && h<15.){
+    vec2 off=vec2(index)*8.+4.+(l.xy-128.)*.5-pos.xy;
+    scatter+=(1.-smoothstep(.1,1.,length(off)/(2.+h*.75)))*(1.-h/16.);
+   }
+  }
+  rgb+=night*vec3(1.,.76,.42)*scatter*stride*(.006+wet*.012);
+  // Nearest approach of this camera ray to the searchlight above the landmark.
+  vec3 axis=normalize(vec3(.48,-.25,1.)),origin=vec3(beacon,80.);
+  vec3 side=cross(eye,axis),rel=origin-world;
+  float along=clamp(dot(cross(rel,axis),side)/max(.001,dot(side,side)),0.,distanceToEye);
+  vec3 hit=eye*along-rel;
+  float height=dot(hit,axis);
+  float shaft=(1.-smoothstep(.1,1.,length(hit-height*axis)/(3.+.1*max(height,0.))))*step(0.,height)*(1.-smoothstep(0.,130.,height));
+  rgb+=night*shaft*vec3(.33,.56,.84);
+ }
+ return rgb;
 }
 vec3 lightSurface(vec3 paint,vec3 n,float receiver){
  vec3 eye=flight?normalize(center-world):normalize(vec3(angle.xy*angle.w,angle.z));
@@ -252,6 +296,7 @@ vec3 lightSurface(vec3 paint,vec3 n,float receiver){
 }
 void main(){
  if(casting)return;
+ surfaceInfo=vec4(0.);
  int dir=int(tile.z);
  float light=dir==4?1.:dir==0?.68:dir==1?.92:dir==2?.87:.74;
  // The camera basis is left-handed. This order faces the viewer even on
@@ -293,7 +338,7 @@ void main(){
    if(old.a>.5)rgb=old.rgb;
   }
  }
- if(flight){
+ if(flight && evening<0.){
   vec3 mist=dusk?vec3(.99,.66,.49):vec3(.77,.89,.96);
   rgb=mix(rgb,mist,smoothstep(60.,880.,length(world-center)));
  }
@@ -412,13 +457,19 @@ function upload(unit,name,w,h,bytes){
  return gl.getParameter(gl.TEXTURE_BINDING_2D);
 }
 const dayPixels=paint(),atlas=upload(0,'atlas',atlasWidth,atlasHeight,dayPixels);
-window.materialMap(gl,atlasWidth,atlasHeight,dayPixels,surface);
+window.materialMap(gl,atlasWidth,atlasHeight,dayPixels,sharedShapes?surface:null);
 gl.uniform1i(uniform('materials'),5);
 gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_3D,gl.createTexture());
 gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,400,400,24,0,gl.RED,gl.UNSIGNED_BYTE,occupancy);
 gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAX_LEVEL,1);
 for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T,gl.TEXTURE_WRAP_R])gl.texParameteri(gl.TEXTURE_3D,axis,gl.CLAMP_TO_EDGE);
 gl.generateMipmap(gl.TEXTURE_3D);gl.uniform1i(uniform('voxels'),6);
+gl.activeTexture(gl.TEXTURE9);gl.bindTexture(gl.TEXTURE_3D,gl.createTexture());
+gl.texImage3D(gl.TEXTURE_3D,0,gl.RGBA8,200,200,12,0,gl.RGBA,gl.UNSIGNED_BYTE,radiance);
+gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T,gl.TEXTURE_WRAP_R])gl.texParameteri(gl.TEXTURE_3D,axis,gl.CLAMP_TO_EDGE);
+gl.uniform1i(uniform('bounce'),9);
+gl.uniform2f(uniform('beacon'),views[1][0],views[1][1]);
 gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
 gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,400,400,0,gl.RGBA,gl.UNSIGNED_BYTE,lights);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.uniform1i(uniform('street'),7);
@@ -439,7 +490,8 @@ function createSun(){
  let last,box;
  return hour=>{
  const corners=[];
- for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [0,160])corners.push(plane(x*innerWidth,y*innerHeight,z));
+ if(flying)corners.push([X-880,Y-880],[X+880,Y+880]);
+ else for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [0,160])corners.push(plane(x*innerWidth,y*innerHeight,z));
  const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
  if(last===hour && corners.every(([x,y])=>x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom))return;
  last=hour;

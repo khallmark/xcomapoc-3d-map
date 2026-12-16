@@ -22,7 +22,9 @@ function makeFleet(){
  precision highp int;
  in vec3 p,n,eye;
  flat in int material;
- out vec4 color;
+ layout(location=0) out vec4 color;
+ layout(location=1) out vec4 surfaceInfo;
+ uniform float moonlight;
  uniform bool dusk,studio;
  uniform float time;
  float grain(vec3 v){
@@ -39,6 +41,7 @@ function makeFleet(){
  void main(){
   vec3 N=normalize(n),V=normalize(eye);
   if(dot(N,V)<0.)N=-N;
+  surfaceInfo=vec4(N*.5+.5,material==8?.32:material==1?.17:0.);
   vec3 L=normalize(vec3(-1.,.5,1.2));
   vec3 paint=vec3(.9,.014,.023),spec=vec3(1.,.67,.63);
   if(material==0){
@@ -93,7 +96,9 @@ function makeFleet(){
   if(material==1||material==6||material==8)rgb*=.65+.48*smoothstep(-.15,.05,sky)+.32*abs(sky);
   rgb+=spec*(.14*pow(shine,16.)+.88*pow(shine,115.)+strip)+vec3(.23,.27,.33)*rim;
   if(dusk)rgb*=vec3(1.,.81,.79);
-  color=vec4(mix(rgb,dusk?vec3(.99,.66,.49):vec3(.77,.89,.96),smoothstep(230.,820.,length(eye))),1.);
+  rgb=mix(rgb,rgb*vec3(.64,.77,.94)+vec3(.06,.13,.24)*rim,moonlight);
+  vec3 mist=mix(dusk?vec3(.99,.66,.49):vec3(.77,.89,.96),vec3(.105,.17,.29),moonlight);
+  color=vec4(mix(rgb,mist,smoothstep(230.,820.,length(eye))),1.);
  }`);
  const hull=0,silver=1,dark=2,jet=3,shell=4,lip=5,steel=6,gold=7,glass=8,lime=9,crease=10,enamel=11,foil=12;
  const vertices=[],indices=[];
