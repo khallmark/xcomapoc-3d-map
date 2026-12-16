@@ -7,14 +7,25 @@ const tileset = $('tileset'), layout = $('layout'), divider = $('divider');
 const iso = {yaw: Math.PI/4, pitch: Math.PI/6};
 const camera = {...iso, mode: 'model', walls: true, solo: false, split: .5};
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-let gpu, catalog, model, pack, map, request, frame, fitZoom;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let gpu, catalog, model, pack, map, request, frame, fitZoom, pulse, checkFrame;
 const [initialSet, initialLayout, initialFloor] = location.hash.slice(1).split('/');
 
+reducedMotion.onchange = draw;
 function draw() {
     if (!map || frame) return;
-    frame = requestAnimationFrame(() => {
+    clearTimeout(pulse);
+    cancelAnimationFrame(checkFrame);
+    frame = requestAnimationFrame(time => {
         frame = null;
-        gpu.draw(camera);
+        if (gpu.draw(camera, reducedMotion.matches ? null : time)) {
+            // Pace the effect at 30 Hz. Back off after a slow frame
+            // without permanently freezing the lift after a map load.
+            checkFrame = requestAnimationFrame(next => {
+                if (next-time < 30) draw();
+                else pulse = setTimeout(draw, Math.min(250,(next-time)/2));
+            });
+        }
         $('zoom').value = `${Math.round(camera.zoom / fitZoom * 100)}%`;
     });
 }

@@ -21,6 +21,7 @@
 !/ground/*.js
 !/ground/*.mjs
 !/ground/assemble.py
+!/ground/reconstruct.py
 !/ground/index.html
 !/ground/style.css
 !/ground/README.md

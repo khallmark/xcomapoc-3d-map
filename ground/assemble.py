@@ -260,6 +260,10 @@ def build(cd, out):
                 raise ValueError(f'{name} cannot cover {size}')
             layouts = [layout]
         pack = tiles(cd, name, sectors, masks, originals)
+        # People Tubes indexes a different, already 8-bit palette. For
+        # example, index 184 is smoked glass here, pink in TACTICAL.PAL.
+        if name == '35TUBES':
+            pack['palette'] = list(read(cd, path + '/MAPUNITS/PALETTE.PAL'))
         pack.update(chunk=chunk, size=size, layouts=layouts,
                     sectors={k: pack_sector(v) for k, v in sectors.items()})
         if index == 37:
