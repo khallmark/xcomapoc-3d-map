@@ -100,21 +100,26 @@ function transfer(code){
   const at=(u,d,h)=>[...turnXY(u,-d,k),h];
   const local=(x,y)=>turnXY(x,y,(4-k)%4);
   const panel=(x,y,h)=>{
-   const u=-local(x,y)[0]*.8;
-   return transferSkin(k%2?46.6-u:17.4+u,70.2+u*.5-h);
+   // Stay between the painted posts. The model already supplies those.
+   const u=local(x,y)[0]*.75;
+   return transferSkin((k%2?47:17)-u,70+(k%2?u:-u)*.5-h);
   };
   const corner=(x,y,h)=>{
    const [a,b]=local(x,y);
-   return transferSkin(32+(a+b)*.76,74.75-h);
+   return transferSkin(32.5-a-b,75-h);
   };
   const shade=[.91,1,1,.95][k];
   quad(at(-8,13.5,0),at(8,13.5,0),at(8,13.5,43),at(-8,13.5,43),panel,shade);
-  quad(at(8,13.5,0),at(13.5,8,0),at(13.5,8,43),at(8,13.5,43),corner,shade);
+  // The glass ends at row 68. Only the tapered lamp continues below it;
+  // projecting the transparent rows would stretch its gold tip to the street.
+  quad(at(8,13.5,7),at(13.5,8,7),at(13.5,8,43),at(8,13.5,43),corner,shade);
+  quad(at(8,13.5,0),at(13.5,8,0),at(13.5,8,7),at(8,13.5,7),87,shade);
+  quad(at(10.75,11.25,4),at(11.25,10.75,4),at(12,9.5,7),at(9.5,12,7),corner,shade);
   for(const s of [-1,1]){
-   const [x,y]=turnXY(s*8.95,-13.3,k);
+   const [x,y]=turnXY(s*7.5,-13.75,k);
    const metal=k%2?[87,75,159,74]:[159,72,71,159];
-   frustum(x,y,1.05,0,x,y,1.05,33,metal,69);
-   for(const h of [12,24,33])frustum(x,y,1.28,h-1,x,y,1.28,h,[74,69,67,71],68);
+   frustum(x,y,.88,0,x,y,.88,33,metal,69);
+   for(const h of [12,24,33])frustum(x,y,1.1,h-1,x,y,1.1,h,[74,69,67,71],68);
    frustum(x,y,.64,33,x,y,.64,43,metal);
   }
   for(let i=0;i<3;i++)if(code&(1<<(4*i+k)))span(shape,k,13.4,16*i);

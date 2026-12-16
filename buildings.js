@@ -819,7 +819,7 @@ function dish([[t]]){
  frustum(0,0,1,9,t===497?3:-3,0,.7,14,87,19);
  return shape;
 }
-// Preserve single-pixel mullions and lettering through the viewer's 2:1 surface bake.
+// Double the texel grid so thin mullions and lettering survive filtering.
 function detailSheet(w,h,source){
  const stride=2*w+4,image=new Uint8Array(stride*(2*h+4));
  for(let y=0;y<h+2;y++)for(let x=0;x<w+2;x++){
