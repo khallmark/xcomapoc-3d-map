@@ -20,9 +20,11 @@ function plane(u,v,z=Z){
  const a=Math.cos(angle),b=Math.sin(angle),d=(v/s+(z-Z)*vertical(tilt))/Math.sin(tilt);
  return [X+b*u/s+a*d,Y-a*u/s+b*d];
 }
+let sunHour=21,lightingPass=0;
 function draw(moving=false){
  queued=false;
  if(fit)s=fitScale();
+ bakeSun(sunHour);
  const w=innerWidth,h=innerHeight,k=Math.min(moving?1:devicePixelRatio,Math.sqrt((moving?860000:3600000)/(w*h)));
  const fast=flying&&moving,density=fast?k*quality:k;
  const width=Math.round(w*density),height=Math.round(h*density);
@@ -90,6 +92,7 @@ function drawCity(w,h,width,height,fast){
   gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
  }
  if(fast){activeProgram=program;gl.useProgram(program)}
+ if(sunHour>17 && !lightingPass && !flying)bloom(Math.min(1,(sunHour-17)/2));
 }
 function update(){
  if(flying)return;
@@ -209,7 +212,7 @@ $('left').onclick=()=>orbit(-30,0);$('right').onclick=()=>orbit(30,0);
 $('plus').onclick=()=>zoom(1.45);$('minus').onclick=()=>zoom(1/1.45);
 window.onkeydown=e=>{
  if(flying)return flightKey(e);
- if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return;
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT'||e.target.tagName==='INPUT')return;
  if(e.key.toLowerCase()==='f'&&!e.repeat)modes[modes[0].getAttribute('aria-pressed')==='true'?1:0].click();
  const act={arrowup:()=>pan(0,45),arrowdown:()=>pan(0,-45),arrowleft:()=>pan(45,0),arrowright:()=>pan(-45,0),
   w:()=>orbit(0,4),s:()=>orbit(0,-4),q:()=>orbit(-6,0),e:()=>orbit(6,0),r:$('reset').onclick,home:$('all').onclick,
@@ -248,6 +251,13 @@ if (!$('ground').hidden) {
   location.assign(target);
  };
 }
+window.study(true,(hour,pass)=>{
+ lightingPass=pass;
+ gl.uniform1i(uniform('passView'),pass);
+ sunHour=hour;
+ if(!queued){queued=true;requestAnimationFrame(()=>{if(queued)draw()})}
+});
+if(url.searchParams.has('bench'))window.renderStudy=h=>{if(h!==undefined)sunHour=h;draw()};
 const requested=url.searchParams.get('mode');
 if(initial==='fly')$('fly').click();
 else if(requested==='sprites'||requested==='compare')$(requested)?.click();

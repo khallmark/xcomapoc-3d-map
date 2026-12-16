@@ -7,14 +7,25 @@ const tileset = $('tileset'), layout = $('layout'), divider = $('divider');
 const iso = {yaw: Math.PI/4, pitch: Math.PI/6};
 const camera = {...iso, mode: 'model', walls: true, solo: false, split: .5};
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-let gpu, catalog, model, pack, map, request, frame, fitZoom;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let gpu, catalog, model, pack, map, request, frame, fitZoom, pulse, checkFrame;
 const [initialSet, initialLayout, initialFloor] = location.hash.slice(1).split('/');
 
+reducedMotion.onchange = draw;
 function draw() {
     if (!map || frame) return;
-    frame = requestAnimationFrame(() => {
+    clearTimeout(pulse);
+    cancelAnimationFrame(checkFrame);
+    frame = requestAnimationFrame(time => {
         frame = null;
-        gpu.draw(camera);
+        if (gpu.draw(camera, reducedMotion.matches ? null : time)) {
+            // Pace the effect at 30 Hz. Back off after a slow frame
+            // without permanently freezing the lift after a map load.
+            checkFrame = requestAnimationFrame(next => {
+                if (next-time < 30) draw();
+                else pulse = setTimeout(draw, Math.min(250,(next-time)/2));
+            });
+        }
         $('zoom').value = `${Math.round(camera.zoom / fitZoom * 100)}%`;
     });
 }
@@ -170,10 +181,16 @@ $('minus').onclick = () => zoom(1/1.4);
 $('plus').onclick = () => zoom(1.4);
 $('turnLeft').onclick = () => orbit(-Math.PI/4);
 $('turnRight').onclick = () => orbit(Math.PI/4);
-new ResizeObserver(() => fit()).observe(canvas);
+new ResizeObserver(() => {
+    fit();
+    if(map){
+        const scale=Math.min(canvas.clientWidth/310,canvas.clientHeight/182);
+        Object.assign(camera,{zoom:scale,x:-48*scale,y:-62*scale-20});
+    }
+}).observe(canvas);
 window.onkeydown = e => {
     if (e.key==='Escape') $('city')?.click();
-    if (e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey || !map) return;
+    if (e.target.matches('select,input') || e.ctrlKey || e.metaKey || e.altKey || !map) return;
     const id = {q:'turnLeft',e:'turnRight',r:'reset',t:'top',w:'walls',i:'solo','+':'plus','=':'plus','-':'minus'}[e.key.toLowerCase()];
     if (id) $(id).click();
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -225,6 +242,7 @@ try {
     if ($('city')) $('city').href = '../'+location.search;
     gpu = renderer(canvas);
     catalog = await (await fetch('catalog.json?v=2',{cache:'no-cache'})).json();
+    catalog.sets=catalog.sets.filter(s=>s.id==='02POLICE');
     if (catalog.palette) model = await import('./model.js');
     else if (!catalog.full) {
         for (const button of document.querySelectorAll('[data-mode=classic], [data-mode=compare]')) button.remove();
@@ -239,5 +257,9 @@ try {
     }
     tileset.value = catalog.sets.find(s=>s.id.slice(0,2)===initialSet)?.id ?? '02POLICE';
     changeMode('model');
-    await load(initialLayout, Number(initialFloor));
+    await load('13',1);
+    const scale=Math.min(canvas.clientWidth/310,canvas.clientHeight/182);
+    Object.assign(camera,{zoom:scale,x:-48*scale,y:-62*scale-20});
+    window.study(false,value=>{camera.spill=value/100;draw()});
+    if(location.search.includes('bench'))window.renderStudy=(spill,time)=>gpu.draw({...camera,spill},time);
 } catch (e) { error(e); }

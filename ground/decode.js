@@ -26,12 +26,12 @@ export function decode(buffer) {
     const {set,views}=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,end)));
     for (const view of views) {
         let size=0;
-        view.batches=view.batches.map(([start,count,copies,z])=>{
+        view.batches=view.batches.map(([start,count,copies,z,glass=false,effect])=>{
             if (![start,count,copies,z].every(n=>Number.isSafeInteger(n)&&n>=0) || !copies ||
                 count%3 || (start+count)*8>length || z>=view.size[2]) throw Error('Invalid draw batch');
             const offset=size;
             size+=copies*8;
-            return {start,count,copies,z,offset};
+            return {start,count,copies,z,offset,glass,effect};
         });
         if (!size || cursor+size*(full ? 2 : 1)>end) throw Error('Incomplete placements');
         view.instances=new Uint16Array(buffer,cursor,size/2);
