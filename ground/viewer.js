@@ -3,6 +3,7 @@ import {renderer} from './renderer.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
+window.recoverViewer(canvas, $('message'));
 const tileset = $('tileset'), layout = $('layout'), divider = $('divider');
 const iso = {yaw: Math.PI/4, pitch: Math.PI/6};
 const camera = {...iso, mode: 'model', walls: true, solo: false, split: .5};
