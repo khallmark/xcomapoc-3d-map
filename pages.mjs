@@ -30,6 +30,26 @@ async function releaseScenes(){
 const source=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 const decode=Function(source('decode.js')+'\nreturn decodeScene;')();
 const files=new Map();
+
+// Link crawlers read the initial HTML without running the WebGL viewer.
+function addPage(path,html,title,description,alt){
+ const url=`https://khallmark.github.io/xcomapoc-3d-map/${path}`;
+ const image=`${path}preview.jpg`;
+ files.set(image,readFileSync(new URL(image,import.meta.url)));
+ files.set(`${path}index.html`,html.replace(/<title>.*?<\/title>/,`<title>${title}</title>
+    <meta name="description" content="${description}">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="${url}">
+    <meta property="og:title" content="${title}">
+    <meta property="og:description" content="${description}">
+    <meta property="og:image" content="${url}preview.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="${alt}">
+    <meta name="twitter:card" content="summary_large_image">`));
+}
+
 for(let i=1;i<=5;i++){
  const name=`city-${i}.bin`,data=readFileSync(join(scenes,name));
  const raw=gunzipSync(data,{maxOutputLength:96*1024*1024});
@@ -44,7 +64,9 @@ let page=source('explore.template').replace('/*private*/',()=>source('decode.js'
  .replace('original sampling','point sampling');
 for(const name of ['geometry','lighting','renderer','craft','physics','flight','camera'])page=page.replace(`/*${name}*/`,()=>source(`${name}.js`));
 if(/atob\(|CITY_CATALOG|CITY_MAPS|class="source"|\/\*private\*\//.test(page))throw Error('Unexpected source in public build');
-files.set('index.html',page);
+addPage('',page,'X-COM: Apocalypse | Explore Mega-Primus in 3D',
+ 'Fly a Hoverbike through Mega-Primus, follow the people tubes and explore all five city maps in your browser.',
+ 'Blue glass buildings and elevated people tubes in a 3D view of Mega-Primus.');
 files.set('.nojekyll','');
 const full=fullDirectory || await releaseScenes();
 const sets=[];
@@ -67,9 +89,12 @@ if(sets.length!==48||sectors!==446||plans!==63)throw Error('Incomplete ground ca
 console.log(`Ground (${full ? 'full' : 'reduced'}): ${sets.length} tilesets, ${sectors} sectors, ${plans} layouts`);
 files.set('ground/catalog.json',JSON.stringify({sets,full:!!full}));
 for(const file of ['viewer.js','renderer.js','decode.js','style.css'])files.set('ground/'+file,source('ground/'+file));
-files.set('ground/index.html',source('ground/index.html')
+const groundPage=source('ground/index.html')
  .replace('<!-- city link -->','<a href="../" id="city" title="Return to city (Esc)">‹ Mega-Primus</a>')
- .replace('<div>OpenApoc<strong>', '<div><strong>'));
+ .replace('<div>OpenApoc<strong>', '<div><strong>');
+addPage('ground/',groundPage,'X-COM: Apocalypse | Explore the ground maps in 3D',
+ 'Step inside the police station, robot factory and X-COM base. Explore 48 ground tilesets floor by floor in your browser.',
+ 'A cutaway of the Mega-Primus police station with two patrol vehicles in the hangar.');
 // Refuse to reuse a folder that could contain a previous or private build.
 mkdirSync(output);
 mkdirSync(join(output,'ground'));
