@@ -85,13 +85,13 @@ function lightning(x,y){
  branch(x,y,(Math.random()-.5)*y,-y,2);
  return path;
 }
-function thunder(audio){
+function thunder(audio,delay,deep){
  const sound=audio.createBufferSource(),filter=audio.createBiquadFilter(),gain=audio.createGain();
  const buffer=audio.createBuffer(1,audio.sampleRate*4,audio.sampleRate),samples=buffer.getChannelData(0);
  for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
  sound.buffer=buffer;
- const start=audio.currentTime+.65+Math.random()*.85;
- filter.frequency.setValueAtTime(640,start);filter.frequency.exponentialRampToValueAtTime(85,start+.55);
+ const start=audio.currentTime+(delay??.65+Math.random()*.85);
+ filter.frequency.setValueAtTime(deep?380:640,start);filter.frequency.exponentialRampToValueAtTime(85,start+.55);
  gain.gain.setValueAtTime(0,start);
  for(const [t,v] of [[.03,.55],[.19,.26],[.51,.72],[1.3,.24],[1.7,.44],[4,0]])gain.gain.linearRampToValueAtTime(v,start+t);
  sound.connect(filter).connect(gain).connect(audio.destination);sound.start(start);
@@ -103,7 +103,10 @@ window.study=(city,refresh,stormFrame)=>{
  panel.innerHTML=`<style>
  #study{position:fixed;z-index:9;bottom:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;background:#091929f7;padding:5px;border:1px solid #507184;border-radius:10px;font:13px system-ui;color:white;white-space:nowrap}
  #study button{padding:0 10px;min-height:36px;width:auto} #study label{margin-left:6px;color:#b4cbdb} #study output{width:44px;color:#ffd188;font-variant-numeric:tabular-nums} #study input{width:min(17vw,180px);accent-color:#ffbf6c}
- #hint,#lighting,#ground,#location,#layout,footer:not(:has(#map)),#modes,#styles,.airborne #study,.airborne #weather,.airborne #passes{display:none!important}
+ ${city?'#hint,#lighting,#ground,#location,#layout,footer:not(:has(#map)),#modes,#styles,.airborne #study,.airborne #weather,.airborne #passes':'#hint'}{display:none!important}
+ #study #weather,#study #storm,#study #passes{position:static;height:36px;border-radius:7px;width:auto;padding:0 9px;font:600 13px system-ui}
+ #study #passes{width:116px}#study [disabled]{opacity:.4;cursor:default}
+ @media(max-width:760px){#study #passes{display:none}#study #weather,#study #storm{padding:0 5px;font-size:11px}}
  #rain{position:fixed;inset:0;pointer-events:none;width:100%;height:100%}
  #weather,#storm{position:fixed;right:152px;top:18px;background:#0b1c30;color:#a8ecf5;border:1px solid #507184;height:38px;width:60px;padding:0}
  #storm{right:218px;width:82px}.airborne #storm{display:none}
@@ -115,7 +118,7 @@ window.study=(city,refresh,stormFrame)=>{
  @media(max-width:760px){#study{bottom:6px;gap:2px;font-size:11px}#study button{padding:0 5px;font-size:11px}#study label{display:none}#study output{width:34px}#camera{bottom:61px}aside.tool{bottom:115px}footer:has(#map){bottom:65px}}
  #dusk{display:none} #passes{position:fixed;right:16px;top:18px;width:128px;background:#0b1c30;color:#a8ecf5;border:1px solid #507184;border-radius:7px;height:38px}
  @media(max-width:900px){#passes{right:10px;top:65px}#weather{top:65px;right:144px}#storm{top:65px;right:210px}}
- </style><button id="fixed">Current</button><button id="dynamic">Dynamic</button><label for="amount">${city?'Time':'Spill'}</label><input aria-label="${city?'Time of day':'Lift spill'}" id="amount" type="range" min="${city?6:0}" max="${city?22:150}" step="${city?.25:5}" value="${city?21:100}"><output></output><a href="${city?'ground/#02/13/1':'../#57'}">${city?'Lift':'City'} ↗</a>`;
+ </style><button id="fixed">Current</button><button id="dynamic">Dynamic</button><label for="amount">${city?'Time':'Glow'}</label><input aria-label="${city?'Time of day':'Lift spill and lamp glow'}" id="amount" type="range" min="${city?6:0}" max="${city?22:150}" step="${city?.25:5}" value="${city?21:100}"><output></output><a href="${city?'ground/#02/13/1':'../#57'}">${city?'Lift':'City'} ↗</a>`;
  document.body.append(panel);
  const [fixed,dynamic,slider,out]=panel.querySelectorAll('button,input,output');
  const passes=document.createElement('select');
@@ -157,10 +160,29 @@ window.study=(city,refresh,stormFrame)=>{
   }
   return ctx;
  }
+ weather.id='weather';weather.textContent='Rain';weather.setAttribute('aria-pressed','true');
+ storm.id='storm';storm.textContent='ϟ Storm';storm.setAttribute('aria-pressed',city?'false':'true');
+ passes.id='passes';passes.setAttribute('aria-label','Lighting pass');
+ if(!city){
+  // Ground maps draw their own rain and lightning in 3D. Each setting
+  // decides which weather it can have.
+  for(const name of ['Lit','Base color','Normals','Sky exposure','Wet surfaces'])passes.add(new Option(name));
+  storm.title='Localized lightning, arcs and thunder';
+  storm.onclick=()=>{
+   const on=storm.getAttribute('aria-pressed')!=='true';
+   storm.setAttribute('aria-pressed',on);
+   if(on && window.AudioContext){audio??=new AudioContext();audio.resume()}
+   change(true);
+  };
+  weather.onclick=()=>{weather.setAttribute('aria-pressed',weather.getAttribute('aria-pressed')!=='true');change(true)};
+  passes.onchange=()=>change(true);
+  panel.append(weather,storm,passes);
+  window.rumble=(delay,deep)=>{
+   if(audio && storm.getAttribute('aria-pressed')==='true' && !document.hidden && !still.matches)sound=thunder(audio,delay,deep);
+  };
+ }
  if(city){
   rain.id='rain';document.getElementById('city').after(rain);
-  weather.id='weather';weather.textContent='Rain';weather.setAttribute('aria-pressed','true');
-  storm.id='storm';storm.textContent='ϟ Storm';storm.setAttribute('aria-pressed','false');
   storm.title='Lightning and thunder · reduced motion holds one still strike';
   storm.onclick=()=>{
    const on=storm.getAttribute('aria-pressed')!=='true';
@@ -178,7 +200,6 @@ window.study=(city,refresh,stormFrame)=>{
    if(document.hidden){cancelAnimationFrame(animation);stopStorm()}
    else if(!rain.hidden)drops(performance.now());
   });
-  passes.id='passes';passes.setAttribute('aria-label','Lighting pass');
   for(const name of ['Lit city','Base color','Normals','Voxel shade','Emission','Painted','Indirect light','Materials','Reflections'])passes.add(new Option(name));
   document.body.append(passes);passes.onchange=()=>change(true);
  }
@@ -188,6 +209,11 @@ window.study=(city,refresh,stormFrame)=>{
   out.textContent=city?`${Math.floor(n)}:${String(n*60%60).padStart(2,'0')}`:n+'%';
   if(city)passes.style.opacity=on?1:.6;
   const wet=weather.getAttribute('aria-pressed')==='true';
+  if(!city){
+   const ok=b=>!b.disabled && b.getAttribute('aria-pressed')==='true';
+   refresh(on?n:null,passes.selectedIndex,ok(weather),ok(storm));
+   return;
+  }
   cancelAnimationFrame(animation);rain.hidden=!wet || !on || passes.selectedIndex!==0;
   refresh(on?n:null,passes.selectedIndex,wet);
   if(rain.hidden || storm.getAttribute('aria-pressed')!=='true')stopStorm();
@@ -195,10 +221,17 @@ window.study=(city,refresh,stormFrame)=>{
   if(!rain.hidden)drops(performance.now());
  }
  fixed.onclick=()=>change(false);dynamic.onclick=slider.oninput=()=>change(true);change(true);
- return ()=>{
+ // City: repaint the still frame. Ground: enable only the weather a setting can have.
+ if(city)return ()=>{
   if(still.matches && !rain.hidden){
    const ctx=paintRain(last);
    paintStrike?.(ctx,0);
   }
+ };
+ return rig=>{
+  weather.disabled=!rig.rain;storm.disabled=!rig.storm;
+  weather.title=rig.rain?'Rain with puddles, ripples and runoff':rig.indoor?'Sheltered indoors':'No rain here';
+  storm.textContent=rig.psi?'ϟ Psi storm':'ϟ Storm';
+  change(dynamic.getAttribute('aria-pressed')==='true');
  };
 };

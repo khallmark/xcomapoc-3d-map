@@ -1,5 +1,5 @@
 import {decode} from './decode.js?v=2';
-import {renderer} from './renderer.js';
+import {renderer, rigs} from './renderer.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -9,7 +9,7 @@ const iso = {yaw: Math.PI/4, pitch: Math.PI/6};
 const camera = {...iso, mode: 'model', walls: true, solo: false, split: .5};
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let gpu, catalog, model, pack, map, request, frame, fitZoom, pulse, checkFrame;
+let gpu, catalog, model, pack, map, request, frame, fitZoom, pulse, checkFrame, configure, liftView;
 const [initialSet, initialLayout, initialFloor] = location.hash.slice(1).split('/');
 
 reducedMotion.onchange = draw;
@@ -84,7 +84,18 @@ function floor(level) {
     draw();
 }
 
+// Lighting follows the setting: the X-COM base is underground, tilesets
+// 39-48 are in the alien dimension and 51-58 are crash sites in the city.
+// Only the park and the slum streets are open to the sky. Every other
+// human building is inside a megastructure, even where the map cuts off
+// the floors above.
+function climate(id) {
+    const n = Number(id.slice(0,2));
+    return n === 37 ? 'base' : n >= 39 && n <= 48 ? 'alien' : n >= 51 ? 'ufo' : n === 11 || n === 28 ? 'city' : 'interior';
+}
+
 function showLayout(level) {
+    liftView = false;
     const view = pack.views[layout.selectedIndex];
     map = model ? model.scene(pack, view.key) : view;
     gpu.setMap(map);
@@ -132,6 +143,8 @@ async function load(choice,level) {
             gpu.setAtlas(model.prepare(next, catalog.palette));
         } else gpu.setAtlas(next);
         pack = next;
+        camera.profile = climate(set.id);
+        configure?.(rigs[camera.profile]);
         $('name').textContent = set.title;
         document.title = `${set.title} · Ground missions`;
         $('source').textContent = `${set.group} · ${set.id} · ${set.count} sector${set.count === 1 ? '' : 's'}`;
@@ -176,19 +189,19 @@ layout.onchange = () => showLayout();
 for (const button of $('modes').children) button.onclick = () => changeMode(button.dataset.mode);
 $('solo').onclick = () => { camera.solo = !camera.solo; floor(camera.level); };
 $('walls').onclick = () => { camera.walls = !camera.walls; floor(camera.level); };
-$('reset').onclick = () => fit();
+$('reset').onclick = () => { liftView = false; fit(); };
 $('top').onclick = () => fit(true);
 $('minus').onclick = () => zoom(1/1.4);
 $('plus').onclick = () => zoom(1.4);
 $('turnLeft').onclick = () => orbit(-Math.PI/4);
 $('turnRight').onclick = () => orbit(Math.PI/4);
-new ResizeObserver(() => {
-    fit();
-    if(map){
-        const scale=Math.min(canvas.clientWidth/310,canvas.clientHeight/182);
-        Object.assign(camera,{zoom:scale,x:-48*scale,y:-62*scale-20});
-    }
-}).observe(canvas);
+// Hold the opening lift close-up until another view is chosen.
+function closeUp() {
+    const scale=Math.min(canvas.clientWidth/310,canvas.clientHeight/182);
+    Object.assign(camera,{zoom:scale,x:-48*scale,y:-62*scale-20});
+    draw();
+}
+new ResizeObserver(() => { fit(); if (liftView) closeUp(); }).observe(canvas);
 window.onkeydown = e => {
     if (e.key==='Escape') $('city')?.click();
     if (e.target.matches('select,input') || e.ctrlKey || e.metaKey || e.altKey || !map) return;
@@ -204,9 +217,11 @@ const pointers = new Map();
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.onwheel = e => {
     e.preventDefault();
+    liftView = false;
     zoom(Math.exp(-clamp(e.deltaY, -150, 150)*.002), e.offsetX-canvas.clientWidth/2, e.offsetY-canvas.clientHeight/2);
 };
 canvas.onpointerdown = e => {
+    liftView = false;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, e);
 };
@@ -243,7 +258,6 @@ try {
     if ($('city')) $('city').href = '../'+location.search;
     gpu = renderer(canvas);
     catalog = await (await fetch('catalog.json?v=2',{cache:'no-cache'})).json();
-    catalog.sets=catalog.sets.filter(s=>s.id==='02POLICE');
     if (catalog.palette) model = await import('./model.js');
     else if (!catalog.full) {
         for (const button of document.querySelectorAll('[data-mode=classic], [data-mode=compare]')) button.remove();
@@ -258,9 +272,14 @@ try {
     }
     tileset.value = catalog.sets.find(s=>s.id.slice(0,2)===initialSet)?.id ?? '02POLICE';
     changeMode('model');
-    await load('13',1);
-    const scale=Math.min(canvas.clientWidth/310,canvas.clientHeight/182);
-    Object.assign(camera,{zoom:scale,x:-48*scale,y:-62*scale-20});
-    window.study(false,value=>{camera.spill=value/100;draw()});
+    configure = window.study(false, (value, pass, rain, storm) => {
+        Object.assign(camera, {lit: value != null, spill: value != null ? value/100 : 0, glow: (value ?? 100)/100, pass, rain, storm});
+        draw();
+    });
+    // Without a link, open on the police lift close-up from the city study.
+    const lift = !location.hash || location.hash.startsWith('#02/13/');
+    await load(lift ? '13' : initialLayout, lift ? Number(initialFloor) || 1 : Number(initialFloor));
+    liftView = lift;
+    if (lift) closeUp();
     if(location.search.includes('bench'))window.renderStudy=(spill,time)=>gpu.draw({...camera,spill},time);
 } catch (e) { error(e); }
