@@ -1,0 +1,503 @@
+* {
+  box-sizing: border-box;
+}
+:root,
+:host {
+  color-scheme: dark;
+  --line: #2d414e;
+  --ink: #ecf5fb;
+  --muted: #a4b8c6;
+  --accent: #77e0d7;
+}
+.roster {
+  margin: 0;
+  display: flex;
+  height: 100dvh;
+  background: #101a24;
+  color: var(--ink);
+  font:
+    14px system-ui,
+    sans-serif;
+}
+dialog {
+  width: min(94vw, 1640px);
+  height: 90dvh;
+  padding: 0;
+  border: 1px solid #527385;
+  border-radius: 12px;
+  box-shadow: 0 16px 64px #020812a8;
+}
+dialog::backdrop {
+  background: #03111f80;
+}
+dialog .roster {
+  height: 100%;
+}
+@media (max-width: 1060px), (max-height: 620px) {
+  dialog {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+}
+aside,
+main,
+article {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+aside {
+  width: 247px;
+  background: #0d151e;
+  border-right: 1px solid var(--line);
+}
+#demos {
+  display: flex;
+  align-items: center;
+  padding: 8px 8px 0;
+}
+#return,
+#demos a {
+  font: 600 14px system-ui, sans-serif;
+  border: none;
+  background: none;
+  color: #ffce87;
+  text-decoration: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+#return {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  flex: 1;
+}
+#return:hover,
+#demos a:hover {
+  background: #233646;
+}
+header,
+.controls,
+button,
+#mode,
+#strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  padding: 18px 24px;
+  justify-content: space-between;
+}
+aside header {
+  font-weight: 650;
+  font-size: 18px;
+  justify-content: start;
+  padding: 20px 16px;
+}
+svg,
+strong {
+  color: var(--accent);
+}
+small {
+  display: block;
+  font: 12px/1.6 monospace;
+  color: var(--muted);
+}
+input,
+button,
+select {
+  font: inherit;
+  color: var(--muted);
+  border-radius: 6px;
+  background: #14212c;
+  border: 1px solid var(--line);
+  padding: 8px 13px;
+  cursor: pointer;
+}
+input {
+  margin: 0 14px 10px;
+  cursor: text;
+}
+input::placeholder {
+  color: var(--muted);
+}
+nav {
+  overflow: auto;
+  padding: 0 10px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #374958 transparent;
+}
+h2 {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 20px 7px 6px;
+  display: flex;
+  justify-content: space-between;
+}
+nav button {
+  width: 100%;
+  background: none;
+  border-color: transparent;
+  padding: 4px 10px;
+  color: var(--ink);
+}
+button:hover,
+select:hover {
+  background: #233646;
+  color: white;
+}
+button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: #407b80;
+  background: #17363f;
+}
+button canvas {
+  width: 38px;
+  height: 42px;
+  image-rendering: pixelated;
+}
+main,
+article {
+  flex: 1;
+}
+h1 {
+  font-size: 26px;
+  margin: 0 0 3px;
+  letter-spacing: -0.03em;
+}
+main header,
+main header .controls {
+  flex-wrap: wrap;
+}
+#identity button {
+  display: none;
+}
+#studio {
+  color: #ffce87;
+  border-color: #806340;
+}
+#mode {
+  gap: 0;
+}
+#mode button {
+  border-radius: 0;
+}
+#mode button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+#mode button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  border-block: 1px solid var(--line);
+  background: radial-gradient(ellipse at center, #253d50, #13202e 85%);
+}
+article {
+  align-items: center;
+  padding: 16px 0;
+  background-image: radial-gradient(#9ebcd12b 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+article:first-child {
+  background: radial-gradient(#9ebcd121 1px, transparent 1px) center / 20px 20px,
+    radial-gradient(ellipse at 50% 42%, #36596b, #162b3a 62%, #0c1824);
+}
+article + article {
+  border-left: 1px solid var(--line);
+}
+[hidden] {
+  display: none;
+}
+strong {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 26px;
+}
+#source strong {
+  color: #e7cc96;
+}
+#reference {
+  color: #e7cc96;
+  font-size: 13px;
+  height: 26px;
+  padding: 3px 9px;
+}
+#reference::after {
+  content: "⇄";
+}
+article canvas {
+  flex: 1;
+  height: 0;
+  width: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+article canvas:active {
+  cursor: grabbing;
+}
+output {
+  position: absolute;
+  inset: 45% 0 auto;
+  text-align: center;
+  pointer-events: none;
+}
+footer {
+  padding: 12px 24px 18px;
+}
+footer .controls {
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+footer button {
+  padding: 4px 10px;
+}
+#play {
+  color: var(--accent);
+  min-width: 100px;
+}
+#timeline {
+  accent-color: var(--accent);
+  padding: 0;
+  margin: 0;
+  max-width: 110px;
+}
+#timeline:not([hidden]) + span {
+  display: none;
+}
+#zoom {
+  min-width: 42px;
+  text-align: center;
+}
+#strip {
+  justify-content: center;
+  gap: 6px;
+}
+#strip button {
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  max-width: 86px;
+  min-width: 0;
+  padding: 5px 0;
+  font: 11px monospace;
+}
+#strip canvas {
+  height: 51px;
+  width: 100%;
+  object-fit: contain;
+}
+@media (max-width: 1060px) {
+  aside {
+    width: 214px;
+  }
+  header,
+  footer {
+    padding: 12px;
+  }
+  .controls {
+    gap: 5px;
+  }
+  button,
+  select {
+    padding: 7px;
+  }
+}
+@media (max-width: 760px) and (min-height: 501px), (max-width: 520px) {
+  .roster {
+    flex-direction: column;
+  }
+  aside {
+    width: 100%;
+    border: 0;
+    min-height: 94px;
+  }
+  aside header,
+  h2 {
+    display: none;
+  }
+  input {
+    margin: 8px 10px 3px;
+    padding: 5px 10px;
+  }
+  nav {
+    display: flex;
+    gap: 4px;
+    padding: 0 10px;
+    scrollbar-width: none;
+  }
+  nav button {
+    width: auto;
+    white-space: nowrap;
+    padding: 2px 7px;
+    gap: 3px;
+  }
+  nav canvas {
+    height: 33px;
+    width: 32px;
+  }
+  h1 {
+    font-size: 20px;
+  }
+  main header {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  .controls {
+    font-size: 13px;
+  }
+  article {
+    padding: 9px 0;
+  }
+  article small {
+    font-size: 10px;
+  }
+  footer {
+    padding: 8px;
+  }
+  footer .controls span:not(#zoom) {
+    display: none;
+  }
+  .controls {
+    flex-wrap: wrap;
+  }
+  #timeline {
+    max-width: 68px;
+  }
+  #mode button,
+  select,
+  #compare,
+  #studio {
+    padding: 6px 5px;
+    font-size: 12px;
+  }
+  #mode {
+    order: 1;
+  }
+  #strip {
+    gap: 3px;
+  }
+  #strip canvas {
+    height: 38px;
+  }
+  #strip button {
+    font-size: 10px;
+  }
+}
+@media (max-height: 500px) and (min-width: 521px) {
+  aside header,
+  #detail,
+  #stats,
+  #facing,
+  #strip canvas,
+  footer .controls span:not(#zoom) {
+    display: none;
+  }
+  aside {
+    max-width: 30vw;
+  }
+  header,
+  footer {
+    padding: 6px;
+    gap: 4px;
+  }
+  h1 {
+    font-size: 17px;
+    margin: 0;
+  }
+  article {
+    padding: 0;
+  }
+  .controls,
+  #strip {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .controls button,
+  select {
+    padding: 5px;
+  }
+  footer .controls {
+    margin-bottom: 5px;
+  }
+  #timeline {
+    max-width: 65px;
+  }
+}
+
+.studio aside,
+.studio #source,
+.studio #strip,
+.studio #surface,
+.studio #stats,
+.studio #detail,
+.studio header .controls > :not(#studio) {
+  display: none;
+}
+.studio main {
+  background: radial-gradient(ellipse at 50% 40%, #47738a, #183344 48%, #07121e 90%);
+}
+.studio section,
+.studio article {
+  background: none;
+  border: none;
+  padding: 0;
+}
+.studio header {
+  padding: 12px 16px;
+  flex-wrap: nowrap;
+}
+.studio #identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.studio #identity button {
+  display: flex;
+  justify-content: center;
+  font-size: 25px;
+  width: 40px;
+  height: 40px;
+  padding: 0 0 4px;
+}
+.studio h1 {
+  margin: 0;
+  text-align: center;
+  width: min(32vw, 256px);
+  font-size: clamp(14px, 3vw, 23px);
+  line-height: 1.1;
+}
+.studio #studio {
+  white-space: nowrap;
+  background: #261e14;
+}
+.studio #studio:hover {
+  background: #483523;
+}
+.studio footer .controls {
+  margin: 0;
+}
+.studio footer button {
+  min-height: 36px;
+}
+@media (max-width: 420px) {
+  .studio header {
+    padding: 8px;
+  }
+  .studio #identity {
+    gap: 4px;
+  }
+}
