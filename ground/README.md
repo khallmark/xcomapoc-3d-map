@@ -59,6 +59,26 @@ For vehicles and machinery, try these sector previews:
 | Appliances Factory | 01 | 1, 3 | Conveyor rollers below, pipe runs and service robots above. |
 | Sewage Works | 01 | 2 | Pipe elbows around the outer edge. |
 
+## Stage a firefight
+
+**Fire** (F) bakes a scripted firefight on the selected floor and plays it.
+Every shot, blast, wall break, collapse and debris path comes from the map and
+the **Seed**, so the same seed and floor always replay the same fight. Drag the
+time slider to scrub, **Replay** (B) starts over, and **Reset** restores the
+intact building. Damage stays when you orbit, change floor, toggle walls or
+solo a floor; effects above the cutaway are hidden with the geometry.
+
+The sequence uses eleven original weapons, from the Lawpistol to the Dimension
+Missile Launcher. `battle.js` lists each one's Equip Unit icon
+(`UFODATA/PEQUIP.PCK`) and UFOpaedia plate. Their damage and blast radii are
+chosen for readability, not taken from the original tables. `arms.js` holds
+the held-weapon meshes in grip space (+X down the barrel, one tile = 24), and
+`effects.js` draws them along with tracers, fire, smoke, flashes, scorch marks
+and debris.
+
+For reference frames, open the console and run `groundFx.load(7, 2)`, then
+`groundFx.focus([300,150,30], 3.2)` and `groundFx.seek(17.83)`.
+
 ## What the layouts represent
 
 The menu groups the 48 nonempty `battleMapPaths` by the location classes in

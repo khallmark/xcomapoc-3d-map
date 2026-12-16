@@ -122,3 +122,10 @@ footer { justify-content: space-between; padding: 10px 24px; border-top: 1px sol
   aside.tool { max-height: 96%; }
   #camera { bottom: 4px; }
 }
+#battle { position: absolute; left: 22px; top: 82px; gap: 6px; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+#fire { color: #ffb36b; min-width: 76px; }
+#clock { width: 180px; accent-color: #ff9d4d; }
+#clockText { width: 42px; font-variant-numeric: tabular-nums; }
+#seed { width: 58px; background: #0d1a27; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 4px; }
+@media(max-width: 770px) { #battle { top: 62px; left: 8px; } #clock { width: 110px; } }
+@media(max-width: 600px) { #battle label, #clockText { display: none; } }
