@@ -139,6 +139,12 @@ function reflectScene(){
  gl.uniform4f(loc('basis'),Math.cos(angle),Math.sin(angle),Math.sin(tilt),Math.cos(tilt));
  gl.uniform2f(loc('scale'),zoom*2/innerWidth,zoom*2/innerHeight);
  gl.disable(gl.CULL_FACE);gl.disable(gl.DEPTH_TEST);gl.drawArrays(gl.TRIANGLES,0,3);
+ if(flying && flash && impact && !lightingPass){
+  const distance=Math.hypot(impact[0]-X,impact[1]-Y);
+  if(distance<385){
+   drawBolt??=flightBolt();drawBolt(flash*clamp((385-distance)/60,0,1));
+  }
+ }
  gl.enable(gl.CULL_FACE);gl.enable(gl.DEPTH_TEST);gl.useProgram(program);
  if(sunHour>17 && !lightingPass)bloom(Math.min(1,(sunHour-17)/2)*(1.-flash*.72));
 }
