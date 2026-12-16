@@ -358,32 +358,37 @@ export function glazing(out,tag) {
     return true;
 }
 
-// Four orientations of the Astrodome's two-seat tiers. In the top row the
-// backrest continues as a separate feature one floor above the platform.
+// Four orientations of the Astrodome's two-seat tiers, fitted to all 20
+// sprites at once. The tall backrest of the top row crosses the ceiling
+// and continues as a separate feature one floor above the platform. Two
+// orientations sit slightly off the cell centre in the art.
 function seating(out,n) {
     // 219 is the out-of-sequence platform under backrest 226.
     const dir=n<217?0:n<223 && n!==219?1:n<227?2:3;
     const step=[0,5,10,15,-5, 0,5,15,10,15,-5, 0,5,10,-5, 0,5,10,15,-5][n-212];
     const orient=([x,y,z])=>[[y,x,z],[x,24-y,z],[24-y,x,z],[x,y,z]][dir];
-    const bar=(...args)=>block(out,orient,...args);
     if (step>0) {
-        bar(0,0,0,24,24,step,106);
-        bar(0,0,step-.7,24,24,step+.1,72);
+        block(out,orient,0,0,0,24,24,step,106);
+        block(out,orient,0,0,step-.7,24,24,step+.1,72);
     }
-    for (const x of [6,18]) {
+    const [ox,oy]=[[0,0],[-1,-2.5],[-1,-1.25],[0,0]][dir];
+    const shift=p=>{
+        const [x,y,z]=orient(p);
+        return [x+ox,y+oy,z];
+    };
+    // Keep each part of a chair between the floor and ceiling of this cell.
+    const bar=(x,y,z,X,Y,Z,ink)=>{
+        if (Z>0 && z<20) block(out,shift,x,y,Math.max(0,z),X,Y,Math.min(20,Z),ink);
+    };
+    const seat=step+5.6;
+    for (const x of [5.75,18.25]) {
         if (step>=0) {
-            for (const dx of [-4.5,4.5]) for (const dy of [6,15]) {
-                bar(x+dx-.48,dy,step,x+dx+.48,dy+1,step+4.5,221);
+            for (const dx of [-4,4]) for (const dy of [5.5,15.5]) {
+                bar(x+dx-.48,dy,step,x+dx+.48,dy+1,seat-.7,221);
             }
-            bar(x-5,5,step+4,x+5,16,step+4.7,95);
-            bar(x-5,15,step+4,x+5,16,step+5,120);
-            for (const u of [-4.6,3.9]) bar(x+u,5,step+4.7,x+u+.7,15,step+5,170);
+            bar(x-4.4,4.5,seat-.7,x+4.4,16.5,seat);
         }
-        if (step===15) continue;
-        const lean=([u,v,z])=>orient([u,v-(z-step-5)*.23,z]);
-        block(out,lean,x-5,4,step+5,x+5,5.3,step+9.5,169);
-        block(out,lean,x-4.4,5.3,step+5.5,x+4.4,5.8,step+9.1,95);
-        block(out,lean,x-5,4,step+9.5,x+5,5.3,step+10,16);
+        bar(x-4.4,6,seat+1.35,x+4.4,7.1,seat+6.25);
     }
 }
 
