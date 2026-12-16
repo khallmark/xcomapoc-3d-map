@@ -1,6 +1,6 @@
 // Adapted from the city explorer's surface.js. A sector can contain four
 // overlapping parts per cell, each with its own 24 x 24 x 20 volume.
-import {detail, flyerPart, glazing, liftCollar, liftField, liftTube, vertex} from './scenery.js';
+import {detail, flyerPart, glazing, liftCollar, liftField, liftRotor, liftTube, vertex} from './scenery.js';
 import {vehicles} from './vehicles.js';
 
 function bytes(encoded) {
@@ -153,7 +153,9 @@ export function prepare(pack, palette) {
         }
         part[1] = models.get(tag) ?? part[1];
     }
+    let rotor;
     if (models.has('01G131')) {
+        rotor=liftRotor(vertices);
         const start=vertices.length/8;
         liftTube(vertices);
         pack.tube=pack.meshes.push({start,count:vertices.length/8-start,glass:true,field:true,effect:'shaft'})-1;
@@ -164,7 +166,7 @@ export function prepare(pack, palette) {
     for (const sector of Object.values(pack.sectors)) {
         sector.records = new Uint32Array(bytes(sector.records).buffer);
     }
-    return {vertices: new Float32Array(vertices), atlas: paint(art, palette, cars.images, pack.palette)};
+    return {vertices: new Float32Array(vertices), atlas: paint(art, palette, cars.images, pack.palette), rotor};
 }
 
 export function choices(pack) {

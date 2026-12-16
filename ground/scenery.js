@@ -205,17 +205,6 @@ function liftPad(out,n) {
         const a=j*Math.PI/6;
         const c=j===3?0:Math.cos(a), s=Math.sin(a);
         const spoke=(r,w,z)=>orient([r*c-w*s,r*s+w*c,z]);
-        // A raised spine and chamfered edges catch the light separately.
-        for (const sign of [-1,1]) {
-            if ((j===0 && sign<0) || (j===3 && sign>0)) continue;
-            const section=[[0,2.72],[.76,2.6,16],[1.09,2.32,234],[1.12,1.63,239]];
-            for (let i=1;i<section.length;i++) {
-                const [w,z]=section[i-1], [W,Z,ink]=section[i];
-                const first=out.length;
-                face(out,[spoke(3.5,sign*w,z),spoke(16,sign*w,z),spoke(16,sign*W,Z),spoke(3.5,sign*W,Z)],spoke(9,0,1.6));
-                tint(out,first,ink);
-            }
-        }
         const lamp=(r,z,i)=>spoke(17.3+r*Math.cos(i*Math.PI/6),Math.abs(i)===6?0:r*Math.sin(i*Math.PI/6),z);
         sweep([[0,3.84],[1.06,3.61,216],[1.72,3.1,216],[1.97,2.27,216],
                [2.14,2.2,16],[2.2,1.65,239]],lamp,j===0?0:-6,j===3?0:6);
@@ -223,6 +212,30 @@ function liftPad(out,n) {
     // In a swatch the unused V holds the quadrant, so the shader can
     // measure from one centre even when the pad straddles a sector seam.
     for (let i=start+7;i<out.length;i+=8) out[i]=-1-(n&3);
+}
+
+// A single rotor pivots on the shared corner of all four pad quarters.
+// Cap the exposed tips just inside the stationary lamp bezels.
+export function liftRotor(out) {
+    const start=out.length/8;
+    const section=[[0,2.72],[.76,2.6,16],[1.09,2.32,234],[1.12,1.84,239]];
+    for (let j=0;j<12;j++) {
+        const a=j*Math.PI/6, c=Math.cos(a), s=Math.sin(a);
+        const point=(r,w,z)=>[24+r*c-w*s,24+r*s+w*c,z];
+        const inside=point(9,0,2);
+        for (const sign of [-1,1]) for (let i=1;i<section.length;i++) {
+            const [w,z]=section[i-1], [W,Z,ink]=section[i];
+            const tip=point(14.75,sign*w,z), edge=point(14.75,sign*W,Z);
+            const first=out.length;
+            face(out,[point(3.5,sign*w,z),tip,edge,point(3.5,sign*W,Z)],inside);
+            tint(out,first,ink);
+            const end=out.length;
+            face(out,[tip,edge,point(14.75,sign*W,1.84),point(14.75,sign*w,1.84)],inside);
+            tint(out,end,234);
+        }
+    }
+    for (let i=start*8+7;i<out.length;i+=8) out[i]=-4;
+    return {start,count:out.length/8-start};
 }
 
 // The Senate shaft panels alternate every floor. The square sockets

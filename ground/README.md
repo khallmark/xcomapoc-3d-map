@@ -163,6 +163,7 @@ isometric scale the full atlas preserves the original glass checkerboard.
 The reduced atlas retains smooth translucent panes.
 
 The 273 lift pads share a beveled rim, twelve amber lenses and a domed hub.
+The twelve fan blades turn once every 30 seconds inside the fixed lenses.
 All four quarters use one center for the brushed metal grain. Reflections
 move with the camera. Offices 04 also uses a lone pad quarter as flooring
 under columns in eight cells. Those use the flat mask and original texture.

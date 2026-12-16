@@ -23,7 +23,9 @@ export function decode(buffer) {
     const pixels=full ? new Uint8Array(buffer,cursor,area*4) : expand555(new Uint16Array(buffer,cursor,area));
     cursor+=area*(full ? 4 : 2);
     const end=buffer.byteLength-bytes;
-    const {set,views}=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,end)));
+    const {set,views,rotor}=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,end)));
+    if (rotor && (![rotor.start,rotor.count].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+        rotor.count%3 || (rotor.start+rotor.count)*8>length)) throw Error('Invalid lift rotor');
     for (const view of views) {
         let size=0;
         view.batches=view.batches.map(([start,count,copies,z,glass=false,effect])=>{
@@ -43,5 +45,5 @@ export function decode(buffer) {
     }
     if (cursor!==end || views[0]?.key!=='plan0' || views.filter(v=>!v.key.startsWith('plan')).length!==
         (set.count===1 ? 0 : set.count)) throw Error('Incomplete ground scene');
-    return {set,views,vertices,atlas:{width,height:area/width,pixels}};
+    return {set,views,vertices,rotor,atlas:{width,height:area/width,pixels}};
 }

@@ -43,7 +43,7 @@ assert(continuous, 'missing full-length handrail');
 let sectors = 0, layouts = 0, total = 0, decals = 0, detailed = 0, parts = 0, pads = 0;
 for (const {id, count} of sets) {
     const pack = JSON.parse(gunzipSync(readFileSync(new URL(`${id}.gz`, root))));
-    const {vertices, atlas} = prepare(pack, palette);
+    const {vertices, atlas, rotor} = prepare(pack, palette);
     assert(vertices.length > 0 && vertices.length % 24 === 0, id);
     const models = pack.meshes.slice(pack.shapes.length);
     assert(models.length > 0, `${id} has no matching scenery`);
@@ -71,6 +71,17 @@ for (const {id, count} of sets) {
         assert.equal(corners.size,4,'missing square apron');
         assert.equal(lip.size,48,'rim must meet the entire field');
         assert.equal(lamps.size,12,'missing emitter crown');
+        // The blades sweep inside the fixed lens bezels at every angle.
+        assert(rotor, 'missing lift fan');
+        const blades=new Set();
+        for (let i=rotor.start*8;i<(rotor.start+rotor.count)*8;i+=8) {
+            const x=vertices[i]-24, y=vertices[i+1]-24;
+            const r=Math.hypot(x,y);
+            assert(r<17.3-2.2,'fan touches a lens');
+            if (r>14 && vertices[i+2]>2.7)
+                blades.add((Math.round(Math.atan2(y,x)*6/Math.PI)+12)%12);
+        }
+        assert.deepEqual(blades,lamps,'fan must align with the lamps at rest');
     }
     for (const [,shape,,tag] of Object.values(pack.parts)) {
         const {start,count,glass}=pack.meshes[shape];

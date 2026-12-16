@@ -35,6 +35,7 @@ layout(location=3) in vec2 spriteUV;
 uniform vec2 floors;
 uniform bool walls, classic, decal;
 uniform int metal;
+uniform float spin;
 out vec2 uv;
 out vec2 padXY;
 out vec2 spindle;
@@ -77,13 +78,20 @@ void main() {
         gl_Position=project(origin+local);
         return;
     }
+    vec3 point=position;
     normal=surface;
+    if (spin!=0.) {
+        float c=cos(spin), s=sin(spin);
+        mat2 turn=mat2(c,s,-s,c);
+        point.xy=24.+turn*(point.xy-24.);
+        normal.xy=turn*normal.xy;
+    }
     if (glazing && !curtain && dot(normal,vec3(angle.xy*angle.w,angle.z))<0.) normal=-normal;
     if (dot(normal,casting ? sun*vec3(1.,1.,1.633) : vec3(angle.xy*angle.w,angle.z))<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
     }
-    gl_Position=project(origin+position);
+    gl_Position=project(origin+point);
     // Break exact ties between coplanar features, walls and floors.
     gl_Position.z-=float(kind)*.000001;
     finish=int(max(0.,-spriteUV.x));
@@ -95,7 +103,7 @@ void main() {
     }
     if (finish>0 && spriteUV.y<0.) {
         int quarter=int(-spriteUV.y)-1;
-        padXY=position.xy-24.*vec2(quarter&1,quarter>>1);
+        padXY=point.xy-24.*vec2(quarter&1,quarter>>1);
         // All vertices on a lens belong to the same spoke. Interpolate
         // the offset across the dome, including across the quadrant join.
         if (finish==216) {
@@ -491,8 +499,8 @@ export function liftSpans({size,instances,batches}) {
 }
 
 export function renderer(canvas) {
-    // Idle frames keep the opaque depth buffer. Only the glass and
-    // emitted light change, and neither writes depth in shaded mode.
+    // Idle frames keep the static depth buffer. Moving blades, glazing
+    // and emitted light test against it without leaving depth trails.
     const gl = canvas.getContext('webgl2', {alpha:true, antialias:true, preserveDrawingBuffer:true});
     if (!gl) throw Error('WebGL 2 is unavailable. Enable hardware acceleration and reload.');
     function link(fs, vs=vertex) {
@@ -508,7 +516,7 @@ export function renderer(canvas) {
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
         const uniforms = {program};
-        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal','beam']) {
+        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal','beam','spin']) {
             uniforms[name] = gl.getUniformLocation(program, name);
         }
         return uniforms;
@@ -556,7 +564,9 @@ export function renderer(canvas) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     }
-    function setAtlas({vertices: data, atlas}) {
+    let rotor;
+    function setAtlas({vertices: data, atlas, rotor: fan}) {
+        rotor=fan;
         upload(vertices, data);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
         gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
@@ -565,12 +575,13 @@ export function renderer(canvas) {
                       gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels);
         gl.generateMipmap(gl.TEXTURE_2D);
     }
-    let map, shadowKey, solid, glass, lifts, savedView;
+    let map, shadowKey, solid, glass, lifts, fans, savedView;
     function setMap(scene) {
         map = scene;
         solid = scene.batches.filter(b=>!b.glass);
         glass = scene.batches.filter(b=>b.glass && b.effect!=='joined');
         lifts = liftSpans(scene);
+        fans = rotor ? lifts.map(span=>({...span,...rotor})) : [];
         savedView = null;
         shadowKey = null;
         if (map.classic) upload(sprites, map.classic);
@@ -696,6 +707,13 @@ export function renderer(canvas) {
             }
             // Test against the interior without occluding other panes.
             if (glass.length || lifts.length) {
+                gl.depthMask(mode==='mesh');
+                if (fans.length) {
+                    const spin=animate ? (time%30000)*2*Math.PI/30000 : 0;
+                    gl.uniform1f(uniforms.spin,spin);
+                    drawParts(uniforms,level,solo,fans);
+                    gl.uniform1f(uniforms.spin,0);
+                }
                 // Keep the two-second palette cycle in sync with the rising light.
                 const phase=animate ? time%2000/2000 : .28;
                 const pulse=.5-.5*Math.cos(phase*2*Math.PI);
@@ -707,7 +725,6 @@ export function renderer(canvas) {
                 gl.uniform1i(uniforms.glazing, true);
                 gl.enable(gl.BLEND);
                 gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-                gl.depthMask(mode==='mesh');
                 drawParts(uniforms, level, solo, glass);
                 gl.uniform1i(uniforms.glazing, false);
                 if (emit) {
