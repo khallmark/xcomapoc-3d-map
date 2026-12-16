@@ -9,7 +9,7 @@ export function loadModel(path){
   return {lots,materials,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
    patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
    tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs,views,instances,
-   evening,atlasHeight,model,outside,buf,count,height,shade,referenceShadows};
+   evening,atlasHeight,model,outside,buf,count,height,shade,referenceShadows,loadSprites};
  }return start(mapIndex);`);
  return number=>run({getElementById:()=>({getContext:()=>true})},number);
 }

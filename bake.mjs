@@ -115,7 +115,8 @@ if(!input||!output)throw Error('Usage: node bake.mjs private/index.html scenes')
 const load=loadModel(input);
 mkdirSync(output,{recursive:true});
 for(let number=1;number<=5;number++){
- const bytes=bake(await load(number));
+ const scene=await load(number),bytes=bake(scene);
  writeFileSync(join(output,`city-${number}.bin`),bytes);
+ writeFileSync(join(output,`sprites-${number}.bin`),gzipSync(await scene.loadSprites()));
  console.log(`Map ${number}: ${bytes.length} bytes`);
 }

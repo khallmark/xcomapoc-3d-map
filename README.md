@@ -4,6 +4,8 @@
 
 Drag to pan, right-drag to orbit, scroll to zoom and double-click to focus. On a touchscreen use **Orbit** and pinch to zoom. **Home** fits the city, **R** resets the angle and **F** compares upscaling with point sampling. Try **Jump to → Senate** or **Transfer tower**, then switch to **Mesh** to see the underlying shapes. A link like `?map=4#transfer` opens a landmark directly.
 
+Choose [Sprites](https://khallmark.github.io/xcomapoc-3d-map/?mode=sprites) for the original city artwork, or [Compare](https://khallmark.github.io/xcomapoc-3d-map/?mode=compare#9) to slide between sprites on the left and upscaled 3D on the right. Drag the divider or focus it and press the arrow keys. Both views use the classic angle and share pan, zoom and dusk. Choose **Upscaled** to orbit again.
+
 Choose [Twin stacks](https://khallmark.github.io/xcomapoc-3d-map/#57) to see the reconstructed roof. The red and steel panels use the building's sprite colors. Where the stacks hide the roof, the opposite wing or a matching patch fills in the surface.
 
 Select [Fly](https://khallmark.github.io/xcomapoc-3d-map/#fly) to ride a Hoverbike or Valkyrie. Drag to steer, use W/S to move, A/D to turn and Q/E to change altitude. **F** toggles Follow, **P** pauses the encounter and **Esc** returns to the city. **Hangar** lets you rotate and inspect all four craft.
@@ -21,9 +23,9 @@ node pages.mjs scenes _site
 python3 -m http.server --directory _site --bind 127.0.0.1 8000
 ```
 
-Open the address printed by the server. This offline build uses the reduced ground scenes from Git, with 3D and Mesh controls. For full textures, Sprites and Compare, [build the full scenes](ground/README.md) or extract `ground-full.tar` from the `ground-v2` release into a new directory and pass that directory as the third argument to `pages.mjs`.
+Open the address printed by the server. This build uses the reduced scenes from Git. For the full demo, extract `ground-full.tar` from the `ground-v2` release into `build/full` and `city-sprites.tar` from `city-v1` into `build/sprites`. Run `node pages.mjs scenes build/site build/full build/sprites` and serve `build/site`. You can also [build the ground scenes](ground/README.md) and bake the city images locally.
 
-In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate five cities and 48 ground scenes and publish only `_site`. The workflow checks the release archive's SHA-256 before unpacking it. Browsers fetch only the selected tileset from Pages.
+In GitHub **Settings → Pages**, select **GitHub Actions** as the source. Pushes to `main` and manual runs of **Build and publish city explorer** validate five cities and 48 ground scenes and publish only `_site`. The workflow checks each archive's SHA-256 before unpacking it. Browsers fetch a city's flattened sprite image only on first use of Sprites or Compare. To withdraw those images, remove the `city-v1` release and rebuild. The log should show `City sprite comparisons: disabled`.
 
 To withdraw the full ground artwork, delete the `ground-v2` release and run **Build and publish city explorer** on `main` again. Check the log for `Ground (reduced)` and verify that `ground/full-23.bin` no longer loads. This leaves the city and reduced ground scenes online. Copies people already downloaded and cached responses may remain.
 
@@ -40,7 +42,7 @@ uv run assemble.py /path/to/cd.iso
 node validate.mjs
 node bake.mjs build/city-explorer/index.html build/review
 cp scenes/ground-*.bin build/review/
-node pages.mjs build/review build/preview
+node pages.mjs build/review build/preview '' build/review
 ```
 
 Never serve or upload `build/city-explorer/index.html`. It contains original data for the offline projection and voxel diagnostics. Serve only `build/preview` to review the new scenes. After review, replace only the five `scenes/city-*.bin` files. GitHub Actions never needs access to the source material.

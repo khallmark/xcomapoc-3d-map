@@ -7,21 +7,20 @@ import {decode as ground} from './ground/decode.js';
 
 // Build from the viewer sources and checked render files only. A
 // private offline page must never be an input to the Pages assembly step.
-const [, , scenes,output,fullDirectory]=process.argv;
-if(!scenes||!output)throw Error('Usage: node pages.mjs scenes output [full-ground-directory]');
+const [, , scenes,output,fullDirectory,spriteDirectory]=process.argv;
+if(!scenes||!output)throw Error('Usage: node pages.mjs scenes output [full-ground-directory] [city-sprites-directory]');
 
-// The full atlas stays outside Git. Removing the release and rebuilding
+// Full renders stay outside Git. Removing a release and rebuilding
 // restores the reduced scenes. A broken download must not replace the site.
-async function releaseScenes(){
+async function releaseScenes(tag,name,digest){
  if(process.env.GITHUB_ACTIONS!=='true')return;
- const url='https://github.com/khallmark/xcomapoc-3d-map/releases/download/ground-v2/ground-full.tar';
+ const url=`https://github.com/khallmark/xcomapoc-3d-map/releases/download/${tag}/${name}.tar`;
  const response=await fetch(url);
  if(response.status===404)return;
- if(!response.ok)throw Error(`Ground release: HTTP ${response.status}`);
+ if(!response.ok)throw Error(`${tag} release: HTTP ${response.status}`);
  const input=Buffer.from(await response.arrayBuffer());
- if(createHash('sha256').update(input).digest('hex')!=='39926dc6b0da8c68aef58340aa180d44397ef1a76ed34c31dfeef0ff8fd679cf')
-  throw Error('Ground release checksum mismatch');
- const dir='build/ground-release';
+ if(createHash('sha256').update(input).digest('hex')!==digest)throw Error(`${tag} release checksum mismatch`);
+ const dir=`build/${tag}`;
  mkdirSync('build',{recursive:true});
  mkdirSync(dir);
  execFileSync('tar',['-xf','-','-C',dir],{input});
@@ -50,6 +49,8 @@ function addPage(path,html,title,description,alt){
     <meta name="twitter:card" content="summary_large_image">`));
 }
 
+const sprites=spriteDirectory || await releaseScenes('city-v1','city-sprites',
+ 'a7996f25b43267ab2f0c3adfa131dd01ecefc5444b6c7092443883a46e47eff9');
 for(let i=1;i<=5;i++){
  const name=`city-${i}.bin`,data=readFileSync(join(scenes,name));
  const raw=gunzipSync(data,{maxOutputLength:96*1024*1024});
@@ -57,18 +58,27 @@ for(let i=1;i<=5;i++){
  if(instances.length<1000)throw Error('Incomplete scene');
  console.log(`${name}: ${instances.length} placements, ${Object.keys(views).length} landmarks`);
  files.set(name,data);
+ if(sprites){
+  const file=`sprites-${i}.bin`,picture=readFileSync(join(sprites,file));
+  const size=2048+6400*3360;
+  if(gunzipSync(picture,{maxOutputLength:size}).length!==size)throw Error(`Invalid ${file}`);
+  files.set(file,picture);
+ }
 }
+console.log(`City sprite comparisons: ${sprites?'enabled':'disabled'}`);
 let page=source('explore.template').replace('/*private*/',()=>source('decode.js')+source('public.js'))
  .replace('id="ground" hidden','id="ground"')
  .replace('/*landmarks*/','').replace(/<button class="source"[^>]*>[^<]*<\/button\s*>/g,'')
  .replace('original sampling','point sampling');
-for(const name of ['geometry','lighting','renderer','craft','physics','flight','camera'])page=page.replace(`/*${name}*/`,()=>source(`${name}.js`));
+if(!sprites)page=page.replace(/<button id="(sprites|compare)"[^>]*>[^<]*<\/button\s*>/g,'');
+for(const name of ['geometry','lighting','renderer','craft','physics','flight','sprites','camera'])page=page.replace(`/*${name}*/`,()=>source(`${name}.js`));
 if(/atob\(|CITY_CATALOG|CITY_MAPS|class="source"|\/\*private\*\//.test(page))throw Error('Unexpected source in public build');
 addPage('',page,'X-COM: Apocalypse | Explore Mega-Primus in 3D',
  'Fly a Hoverbike through Mega-Primus, follow the people tubes and explore all five city maps in your browser.',
  'Blue glass buildings and elevated people tubes in a 3D view of Mega-Primus.');
 files.set('.nojekyll','');
-const full=fullDirectory || await releaseScenes();
+const full=fullDirectory || await releaseScenes('ground-v2','ground-full',
+ '39926dc6b0da8c68aef58340aa180d44397ef1a76ed34c31dfeef0ff8fd679cf');
 const sets=[];
 let plans=0;
 for(let i=1;i<=58;i++){
