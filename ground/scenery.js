@@ -392,23 +392,31 @@ function seating(out,n) {
     }
 }
 
-// Pairs of canvas sun chairs running around the edges of the park.
+// Pairs of canvas sun chairs running around the edges of the park, fitted
+// to each sprite: [offset x, y, first rail, chair width, rail gap, back and
+// foot ends, seat height, back top, recline, seat start behind the back].
+const loungers = {
+    32:[1,0,1.5,8.8,1.33,2,17,3.93,12.53,0.3,6],
+    34:[0,1,1.63,8.8,1.4,5,21.13,4.43,10.65,0.45,4],
+    36:[2.5,0,1.5,9.18,1.33,5,19.5,5.18,12.4,0.45,4.5],
+    46:[0,-1,1.5,9.8,1.1,3.75,19.13,3.3,10.78,0.25,4.5],
+};
+
 function lounger(out,n) {
-    const orient=([x,y,z])=>n===34?[x,y,z]:n===46?[x,24-y,z]:n===36?[y,x,z]:[24-y,x,z];
-    for (const x of [1,12,23]) {
-        block(out,orient,x-.7,3,0,x+.7,4.5,11,114);
-        block(out,orient,x-.7,18,0,x+.7,19.5,4,115);
-        block(out,orient,x-.7,3,3,x+.7,20,4.4,169);
+    const [ox,oy,a,w,g,y0,y1,seat,top,recline,start]=loungers[n];
+    const orient=([x,y,z])=>{
+        const [u,v]=n===34?[x,y]:n===46?[x,24-y]:n===36?[y,x]:[24-y,x];
+        return [u+ox,v+oy,z];
+    };
+    const rails=[a,a+w+g,a+2*w+2*g];
+    for (const x of rails) {
+        block(out,orient,x-g,y0,0,x,y0+1.5,top);
+        block(out,orient,x-g,y1-1.5,0,x,y1,seat);
+        block(out,orient,x-g,y0,seat-1,x,y1,seat+.4);
     }
-    for (const x of [1.6,12.6]) {
-        block(out,orient,x,8,3.2,x+9.8,20,4.3,21);
-        const recline=([u,y,z])=>orient([u,y+.8*(10-z),z]);
-        block(out,recline,x,3,4,x+9.8,4.3,10,22);
-        for (const u of [x+.6,x+8.6]) {
-            block(out,orient,u,8,4.3,u+.6,20,4.45,95);
-            block(out,recline,u,4.3,4,u+.6,4.45,9,95);
-        }
-        block(out,recline,x,2.8,9,x+9.8,4.6,10.4,95);
+    for (const x of rails.slice(0,2)) {
+        block(out,orient,x,y0+start,seat-1,x+w,y1,seat);
+        block(out,([u,y,z])=>orient([u,y+recline*(top-z),z]),x,y0,seat,x+w,y0+1.3,top);
     }
 }
 
@@ -470,15 +478,32 @@ function platformChair(out, mirrored) {
     turn(out,[[17,0],[17,3.8],[18,3.8],[19.5,1.5],[19.5,0]],12,12,12);
 }
 
-function bench(out, n) {
-    const orient = ([x,y,z]) => n>=15 ? [y,x,z] : [x,y,z];
-    const back = n===13 || n===16 ? 11 : 22;
-    const plank = (...bounds) => block(out,orient,...bounds);
-    plank(1,11,4.5, 23,23,6);
-    for (const z of [7,9.2,11.4]) plank(1,back-1,z, 23,back+1,z+2);
-    for (const x of [0,22]) {
-        plank(x,10,.5, x+2,24,5);
-        plank(x,back-1.2,5, x+2,back+1.2,14);
+// One-cell pews with solid end panels, fitted to each sprite outline:
+// [swap axes, mirror, ends from x0 to x1, end thickness, seat front and
+// back, seat height, backrest thickness, top, armrest height]. Locally the
+// bench runs along x with the backrest at high y.
+const benches = {
+    '02F13':[0,1,0,20.5,0.88,2.25,15.25,5.38,4,10.25,6.5],
+    '02F14':[0,0,0,21.25,0.88,10,22.25,7.13,2.5,12,6],
+    '02F15':[1,0,0,21.5,0.88,9.25,21.25,7,2,12,5.75],
+    '02F16':[1,1,0,20,0.88,4.25,16.75,5.25,4,10.25,6.75],
+    '35F142':[0,1,0,21,0.88,0.75,14.75,3,4,10.5,6.5],
+    '35F143':[0,0,0,21,0.88,9.5,23,3.63,3.25,12,5],
+    '35F144':[1,0,0,21,0.88,9,23,4.88,3.25,12,5.25],
+    '35F145':[1,1,0,19.25,0.88,0.75,16.75,3,4,10.25,7.5],
+};
+
+function bench(out, [swap,flip,x0,x1,t,front,back,seat,thick,top,arm]) {
+    const orient=([x,y,z])=>{
+        if (flip) y=24-y;
+        return swap ? [y,x,z] : [x,y,z];
+    };
+    const plank=(...bounds)=>block(out,orient,...bounds);
+    plank(x0+t,front,seat-1.2, x1-t,back,seat);
+    plank(x0+t,back-thick,seat, x1-t,back,top);
+    for (const x of [x0,x1-t]) {
+        plank(x,front-.5,0, x+t,back,arm);
+        plank(x,back-thick-.5,arm, x+t,back,top+.5);
     }
 }
 
@@ -1556,9 +1581,8 @@ export function detail(out, tag) {
     else if (tag==='02F223' || tag==='05F54') truss(out,true);
     else if (tag in chairs) chair(out,chairs[tag]);
     else if (tag==='02F102' || tag==='02F103') platformChair(out,n===103);
-    else if (set===2 && n>=13 && n<=16) bench(out,n);
+    else if (tag in benches) bench(out,benches[tag]);
     else if (set===6 && n>=11 && n<=16) officeBench(out,n);
-    else if (set===35 && n>=142 && n<=145) bench(out,n-129);
     else if (tag==='01F14') turn(out,[[0,0],[0,4],[1,4],[2,2],[9,2],[9,8],[10,9.5],[11,9],[11,0]]);
     else if (tag==='15F44') turn(out,[[0,0],[0,7],[1,7],[2,3],[7,3],[7,10],[8,11],[9,10],[9,0]]);
     else if (['01F191','02F81','01F234','01F235','01F236','02F59','02F60','02F61','02F62','02F63','02F64','02F65'].includes(tag)) desk(out,tag);
