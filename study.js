@@ -230,8 +230,8 @@ window.study=(city,refresh,stormFrame)=>{
  };
  return rig=>{
   weather.disabled=!rig.rain;storm.disabled=!rig.storm;
-  weather.title=rig.rain?'Rain with puddles, ripples and runoff':'No rain here';
-  storm.textContent=rig.rain||!rig.storm?'ϟ Storm':'ϟ Psi storm';
+  weather.title=rig.rain?'Rain with puddles, ripples and runoff':rig.indoor?'Sheltered indoors':'No rain here';
+  storm.textContent=rig.psi?'ϟ Psi storm':'ϟ Storm';
   change(dynamic.getAttribute('aria-pressed')==='true');
  };
 };

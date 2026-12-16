@@ -277,8 +277,10 @@ ${weatherNoise}
 vec3 shadingNormal;
 uniform vec2 liftColor;
 uniform float phase;
-// Dynamic lighting rig, chosen per setting: 0 city, 1 underground base,
-// 2 alien dimension, 3 crashed craft in the city.
+// Dynamic lighting rig, chosen per setting: 0 open-air city block,
+// 1 underground base, 2 alien dimension, 3 crashed craft in the city,
+// 4 megastructure interior. Roofless top floors of an interior map are
+// cut off by the map, not open to the sky.
 uniform highp sampler2D skyDepth;
 uniform bool relit;
 uniform int profile, passView;
@@ -363,7 +365,7 @@ vec3 lightSurface(vec3 paint) {
     if (relit && !glazing) {
         // Underground and alien interiors never see rain. Everywhere else
         // the overhead map decides between room light and the night sky.
-        exposure=profile==1 ? 0. : skyExposure(normal);
+        exposure=profile==1 || profile==4 ? 0. : skyExposure(normal);
         ambient=mix(roomLight,skyLight,exposure)+.05*shadingNormal.z;
         keyColor=keyLight;
         float level=smoothstep(.6,.92,shadingNormal.z);
@@ -405,10 +407,10 @@ vec3 lightSurface(vec3 paint) {
         // in the composite pass.
         float hi=max(paint.r,max(paint.g,paint.b)), lo=min(paint.r,min(paint.g,paint.b));
         float vivid=smoothstep(.3,.55,hi-lo)*smoothstep(.5,.85,hi);
-        emission=profile>=2 ? vivid*(profile==2 ? 1. : .7) : 0.;
+        emission=(profile==2 || profile==3) ? vivid*(profile==2 ? 1. : .7) : 0.;
         emission=max(emission,lamp*night);
         rgb=mix(rgb,paint*(1.+.5*glow*night),lamp);
-        return mix(rgb,paint*(1.+.4*glow),emission*glow*(profile>=2 ? .55 : 0.));
+        return mix(rgb,paint*(1.+.4*glow),emission*glow*((profile==2 || profile==3) ? .55 : 0.));
     }
     return mix(rgb,paint,lamp);
 }
@@ -586,7 +588,7 @@ uniform highp sampler2D image, normals, sceneDepth;
 uniform vec3 light, flashColor, fogColor, skyColor;
 uniform vec4 flash;
 uniform vec2 fog;
-uniform float time, rain, front;
+uniform float time, rain, front, shelter;
 uniform int profile, steps;
 uniform bool weather;
 out vec4 color;
@@ -620,7 +622,7 @@ void main() {
     if (light!=vec3(0.)) {
         float beat=1.;
         // Alien tissue and craft lights breathe out of phase across the map.
-        if (profile>=2) beat=.35+.65*(.5+.5*sin(time*(profile==2 ? 1.6 : 3.1)+dot(world.xy,vec2(.023,.017))+6.*noise(world.xy*.012)));
+        if ((profile==2 || profile==3)) beat=.35+.65*(.5+.5*sin(time*(profile==2 ? 1.6 : 3.1)+dot(world.xy,vec2(.023,.017))+6.*noise(world.xy*.012)));
         rgb+=light*beat*response*(.17+rgb);
     }
     if (weather && n4!=vec4(0.)) {
@@ -675,7 +677,7 @@ void main() {
             float close=1./(1.+dist*dist/4900.);
             float facing=max(0.,dot(n,normalize(toward)));
             // Rooms catch only what spills through their openings.
-            float lit=flash.w*(sky*(.3+1.4*close*facing)+(1.-sky)*(.04+.3*close*facing));
+            float lit=flash.w*(sky*(.3+1.4*close*facing)+(1.-sky)*(shelter+.3*close*facing));
             rgb+=flashColor*lit*(.1+rgb);
         }
     }
@@ -786,11 +788,13 @@ export const rigs = {
     base: {sky:[.82,.88,.92], room:[.82,.88,.92], key:[.27,.29,.31], night:0, fog:[.1,.13,.16], haze:[.0002,0],
            flash:[0,0,0], bolt:[0,0,0], skyColor:[.42,.48,.54], rain:false, storm:false},
     alien: {sky:[.9,.72,.72], room:[.74,.66,.86], key:[.46,.32,.18], night:0, fog:[.3,.16,.34], haze:[.00018,.09],
-            flash:[.82,.55,1], bolt:[.8,.45,1], skyColor:[.62,.4,.56], rain:false, storm:true, bio:[.2,.95,.55]},
+            flash:[.82,.55,1], bolt:[.8,.45,1], skyColor:[.62,.4,.56], rain:false, storm:true, psi:true, bio:[.2,.95,.55]},
+    interior: {sky:[.86,.84,.8], room:[.86,.84,.8], key:[.24,.24,.26], night:0, fog:[.1,.12,.16], haze:[.00015,0],
+               flash:[.72,.84,1], bolt:[0,0,0], skyColor:[.3,.36,.46], rain:false, storm:true, indoor:true},
     ufo: {sky:[.42,.48,.66], room:[.84,.84,.82], key:[.26,.3,.42], night:1, fog:[.1,.15,.25], haze:[.00032,.1],
           flash:[.72,.84,1], bolt:[.6,.74,1], skyColor:[.2,.27,.42], rain:true, storm:true, bio:[.35,.9,1], arcs:true},
 };
-const profiles = ['city','base','alien','ufo'];
+const profiles = ['city','base','alien','ufo','interior'];
 
 export function renderer(canvas) {
     // The opaque scene is cached offscreen. Animated frames redraw only the
@@ -819,7 +823,7 @@ export function renderer(canvas) {
         ['source','skyDepth','relit','profile','passView','skyLight','roomLight','keyLight','night','wet','glow']);
     const flux = link(fluxFragment,fluxVertex);
     const composite = link(compositeFragment, fullScreen, ['image','normals','sceneDepth','light','flashColor','fogColor',
-        'skyColor','flash','fog','time','rain','front','profile','steps','weather','viewport']);
+        'skyColor','flash','fog','time','rain','front','profile','steps','weather','viewport','shelter']);
     const rain = link(rainFragment, rainVertex, ['skyDepth','time','cut','top','area','pixel','wind','tint']);
     const bolt = link(boltFragment, boltVertex, ['pixel','tint']);
     gl.useProgram(composite.program);
@@ -1098,7 +1102,10 @@ export function renderer(canvas) {
             const end = [from[0]+(Math.random()-.5)*130, from[1]+(Math.random()-.5)*130, from[2]-60-Math.random()*90];
             jagged(channel, from, end, 9, .5, 3.5, .55);
         }
-        storm.strike = {target, channel, start: now, tile: best, color: rig.bolt, flash: rig.flash};
+        // Indoors the storm is outside the walls: no channel, only a
+        // flicker through the building and thunder.
+        if (rig.indoor) channel.length = 0;
+        storm.strike = {target, channel, start: now, tile: best, color: rig.bolt, flash: rig.flash, indoor: rig.indoor};
         const middle = [map.size[0]*12, map.size[1]*12];
         const distance = Math.hypot(target[0]-middle[0], target[1]-middle[1]);
         window.rumble?.(.35+distance/1400, rig === rigs.alien);
@@ -1132,7 +1139,7 @@ export function renderer(canvas) {
                     const age = now-strike.start, power = envelope(age);
                     if (age < 520) for (const s of strike.channel) segments.push([s[0], s[1], s[2]*(age<230 ? 1 : .7), s[3]*power]);
                     // Residual arcs crawl over the struck roof for a second.
-                    if (age > 120 && age < 1500) {
+                    if (age > 120 && age < 1500 && !strike.indoor) {
                         if (!strike.crawl || now-strike.crawl > 65) {
                             strike.crawl = now;
                             strike.arcs = [];
@@ -1301,9 +1308,10 @@ export function renderer(canvas) {
         gl.uniform2f(composite.viewport, canvas.width, canvas.height);
         gl.uniform1i(composite.weather, live);
         gl.uniform1i(composite.profile, Math.max(0, profiles.indexOf(camera.profile)));
-        gl.uniform1i(composite.steps, window.touchGPU ? 10 : 20);
+        gl.uniform1i(composite.steps, window.touchGPU ? 8 : 14);
         gl.uniform1f(composite.time, (now ?? 0)/1000);
         gl.uniform1f(composite.rain, raining ? 1 : 0);
+        gl.uniform1f(composite.shelter, rig.indoor ? .16 : .04);
         gl.uniform3fv(composite.skyColor, rig.skyColor);
         gl.uniform3fv(composite.fogColor, rig.fog);
         gl.uniform3fv(composite.flashColor, sky.flash ? (storm.strike?.flash ?? rig.flash) : [0, 0, 0]);

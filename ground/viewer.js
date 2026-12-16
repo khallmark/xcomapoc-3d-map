@@ -86,9 +86,12 @@ function floor(level) {
 
 // Lighting follows the setting: the X-COM base is underground, tilesets
 // 39-48 are in the alien dimension and 51-58 are crash sites in the city.
+// Only the park and the slum streets are open to the sky. Every other
+// human building is inside a megastructure, even where the map cuts off
+// the floors above.
 function climate(id) {
     const n = Number(id.slice(0,2));
-    return n === 37 ? 'base' : n >= 39 && n <= 48 ? 'alien' : n >= 51 ? 'ufo' : 'city';
+    return n === 37 ? 'base' : n >= 39 && n <= 48 ? 'alien' : n >= 51 ? 'ufo' : n === 11 || n === 28 ? 'city' : 'interior';
 }
 
 function showLayout(level) {
