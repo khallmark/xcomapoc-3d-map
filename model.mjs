@@ -6,7 +6,7 @@ export function loadModel(path){
  const begin=html.indexOf('const $='),end=html.indexOf('// WebGL renderer');
  if(begin<0||end<begin||!html.includes('const [packed,lots]='))throw Error('Expected a private explorer build');
  const run=Function('document','mapIndex',html.slice(begin,end)+`
-  return {lots,grainSheet,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
+  return {lots,materials,paint,vents,vent,detailHeight,detailData,raised,modules,layout,sheets,turnXY,footprints,trim,
    patterns,partners,debris,replaced,architecture,vegetation,seen,sheetY,rowHeight,stations,transfer,
    tracks,junction,towers,tubes,posts,walks,ids,art,atlasWidth,colors,rectangles,roofs,views,instances,
    evening,atlasHeight,model,outside,buf,count,height,shade,referenceShadows};

@@ -181,7 +181,7 @@ for(let p=0;p<layout.length;p++){
  if(t===209||t===210)walks.push(place(walkways[t-209],p));
  else if(t===90&&layout[p+10000]===89&&layout[p+20000]===88){
   const code=incoming(p)|(incoming(p+10000)<<4)|(incoming(p+20000)<<8);
-  if(!stations.has(code))stations.set(code,transfer(code));
+  if(!stations.has(code))stations.set(code,clad(transfer(code)));
   towers.push(place(stations.get(code),p,0,3));
  }else if(t>=72&&t<=87){
   // An incoming dead end still needs a visible sleeve, even if the original

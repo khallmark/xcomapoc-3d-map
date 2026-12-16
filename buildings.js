@@ -13,7 +13,7 @@ function rebuild(p,n,m,h,build,include){
   rows.push(row);
  }
  const key=rows.join('|');
- if(!patterns.has(key))patterns.set(key,build(rows));
+ if(!patterns.has(key))patterns.set(key,clad(build(rows)));
  const item=place(patterns.get(key),p,0,0,16*Math.hypot(n,m)+2);
  item.x+=16*(n-1);item.y+=16*(m-1);
  for(const q of cells){architecture.add(q);replaced.add(q);modules.set(q,item)}
@@ -123,16 +123,11 @@ function gallery([[t]]){
   const a=i*Math.PI/(2*steps);
   return corner?[r*Math.cos(a)-16,r*Math.sin(a)-16,z]:[r-16,[-16,-14,14,16][i],z];
  }
- // Sweep along continuous ranges of the active palette. Preserve the sharp
- // painted highlights between bands while blending light around the bend.
- function band(lo,hi){
-  return (x,y)=>{
-   const a=(corner?Math.atan2(y+16,x+16):0)+k*Math.PI/2;
-   const dark=clamp(.5+.55*(Math.cos(a)-Math.sin(a)),0,1);
-   return [.5+lo+(hi-lo)*dark,atlasHeight-.5];
-  };
- }
  for(let i=0;i<steps;i++){
+  // Pick the exposure at the middle of each curved panel before cladding it.
+  const a=(corner?(i+.5)/steps:0)*Math.PI/2+k*Math.PI/2;
+  const dark=clamp(.5+.55*(Math.cos(a)-Math.sin(a)),0,1);
+  const band=(lo,hi)=>Math.round(lo+(hi-lo)*dark);
   const frame=i===0||i===steps-1;
   for(let j=1;j<profile.length;j++){
    const p=profile[j-1],q=profile[j];
@@ -765,22 +760,7 @@ for(let p=10000;p<layout.length;p++){
  }
 }
 
-// Restore fine grain on new roof planes without projecting another storey's
-// debris onto them. All samples stay indexed, so dusk uses the same pattern.
-const grainSheet=new Uint8Array(192*240),grainUV=sheet(grainSheet,192,240);
-const [whiteRoof,steelRoof,greenRoof,bedding,violetRoof,slateRoof,limestone,masonry]=[
- [229,16,18],[398,22,25],[378,104,107],[247,139,142],[370,150,154],[476,240,242],
- [770,64,65],[765,80,84]
-].map(([t,lo,hi],i)=>{
- const samples=art.subarray(t*3185,(t+1)*3185).filter(c=>c>=lo&&c<=hi);
- const u=i%2*96,v=(i>>1)*60;
- let seed=t;
- for(let y=0;y<60;y++)for(let x=0;x<96;x++){
-  seed=Math.imul(seed,1664525)+1013904223>>>0;
-  grainSheet[(y+v)*192+x+u]=samples[(seed>>>8)%samples.length];
- }
- return (x,y)=>grainUV(u+48+clamp(x*.85,-44,44),v+30+clamp(y*.53,-26,26));
-});
+const whiteRoof=16,steelRoof=23,greenRoof=106,bedding=140,violetRoof=151,slateRoof=241,limestone=64,masonry=81;
 // Long roofs share a cross section in the YZ plane. Close the ends too:
 // these buildings are often viewed from the road along their short axis.
 function extrusion({quad},x,X,profile,skin,end){
@@ -795,7 +775,7 @@ function spaceportFin(){
  frustum(0,-16,16,0,0,-16,16,30,[87,87,146,87],slateRoof);
  frustum(0,-16,10,30,0,-16,9,32,147,steelRoof);
  const outline=[[-31,0],[-31,35],[-20,42],[-10,46],[-3,46],[3,40],[32,0]];
- extrusion(shape,-2,2,outline,[26,22,21,21,22,23],(x,y,z)=>slateRoof(y,z));
+ extrusion(shape,-2,2,outline,[26,22,21,21,22,23],slateRoof);
  return shape;
 }
 function dish([[t]]){
@@ -811,19 +791,53 @@ function dish([[t]]){
  frustum(0,0,1,9,t===497?3:-3,0,.7,14,87,19);
  return shape;
 }
+// Preserve single-pixel mullions and lettering through the viewer's 2:1 surface bake.
+function detailSheet(w,h,source){
+ const stride=2*w+4,image=new Uint8Array(stride*(2*h+4));
+ for(let y=0;y<h+2;y++)for(let x=0;x<w+2;x++){
+  const c=source(clamp(x-1,0,w-1),clamp(y-1,0,h-1)),i=2*(y*stride+x);
+  image[i]=image[i+1]=image[i+stride]=image[i+stride+1]=c;
+ }
+ const sample=sheet(image,stride,2*h+4,8);
+ return (u,v)=>sample(2+2*u,2+2*v);
+}
 function starport(rows){
  const shape=model(),{frustum,quad}=shape;
- // The backing, piers and glazed doors are separate from the raised sign.
- extrusion(shape,-94,94,[[-31,0],[-31,64],[31,64],[31,0]],[27,25,147],27);
- quad([-15,31.2,0],[15,31.2,0],[15,31.2,24],[-15,31.2,24],224);
- for(const x of [-9,-3,3,9])quad([x,31.4,0],[x+1,31.4,0],[x+1,31.4,23],[x,31.4,23],226);
- for(const s of [-1,1]){
-  for(const x of [23,33,43,53]){
-   const a=s*(x-3),b=s*(x+3);
-   quad([a,31.2,0],[b,31.2,0],[b,31.2,49],[a,31.2,49],225);
+ // Undo the half-pixel rise of the six front columns. The sign overlaps
+ // the lintel in projection, so read the top floor separately.
+ function front(u,h,sign){
+  let c=0;
+  for(let k=sign?6:0;k<=(sign?6:5);k++)for(let y=sign?0:1;y<=1;y++)for(let x=1;x<=6;x++){
+   const a=128+u-32*(1+x-y),b=112+Math.floor(u/2)-h+16*(k-x-y);
+   if(a>=0&&a<65&&b>=0&&b<49)c=art[rows[k][8*y+x]*3185+65*b+a]||c;
   }
-  for(const x of [65,84])frustum(s*x,22,10,0,s*x,22,10,64,27,26);
-  for(const z of [6,10,14,46,50,54])frustum(s*86,24,9,z,s*86,24,9,z+1,24);
+  return c;
+ }
+ const crown=detailSheet(160,42,(x,y)=>{
+  const c=front(x-77,98-y,false);
+  // The floor above hides rubble along the crest. Extend the steel, not the debris.
+  return y<6&&(c<66||c>75)?front(-39,83-y,false):c;
+ });
+ const doors=detailSheet(160,50,(x,y)=>front(x-77,56-y,false));
+ const letters=detailSheet(42,14,(x,y)=>front(-12+38*Math.floor(x/14)+x%14,149-y,true));
+ // Keep each panel below the bake's 64-sample limit. The projecting
+ // keystone continues the same gold band but has a taller crown.
+ function panel(wall,l,r,y,z,Z,v,V){
+  quad([l,y,z],[r,y,z],[r,y,Z],[l,y,Z],[wall(l+80,v),wall(r+80,v),wall(r+80,V),wall(l+80,V)]);
+ }
+ extrusion(shape,-94,94,[[-31,0],[-31,64],[31,64],[31,0]],[27,25,147],27);
+ panel(doors,-13,13,31.2,0,20,50,29);
+ frustum(0,20,13,20,0,20,13,84,27,steelRoof);
+ panel(doors,-13,13,33.1,20,48,29,0);
+ panel(crown,-13,13,33.1,48,84,42,1);
+ for(const s of [-1,1]){
+  for(const x of [13,52]){
+   const a=s*x,b=s*(x===13?52:76);
+   panel(doors,a,b,32.1,0,48,50,0);
+   panel(crown,a,b,32.1,48,79,42,9);
+  }
+  frustum(s*85,23,9.2,0,s*85,23,9.2,63,27,26);
+  for(const z of [5,9,13,33,37,41,53,57,61])frustum(s*90,28,5,z,s*90,28,5,z+1,23);
   const x=s*112,top=rows[6][s<0?0:7]===507?112:80;
   frustum(x,-16,13,0,x,-16,13,64,[147,27,26,147]);
   frustum(x,-16,13,64,x,-16,13,top,[147,27,26,147],24);
@@ -835,26 +849,14 @@ function starport(rows){
   for(const y of [-16,16])quad([s*94,y,66],[s*94,y,91],[s*120,y,71],[s*120,y,66],26);
  }
  extrusion(shape,-96,96,[[-32,63],[-32,79],[-28,81],[28,81],[32,79],[32,63]],[27,24,steelRoof,24,27],26);
- for(const s of [-1,1]){
-  quad([s*96,32,64],[s*10,32,23],[s*10,32,72],[s*96,32,72],27);
-  for(const z of [56,60])quad([s*70,32.3,z],[s*10,32.3,z],[s*10,32.3,z+3],[s*70,32.3,z+3],z===56?73:69);
-  frustum(65*s,0,14,81,75*s,0,3,95,25,23);
- }
- frustum(0,20,13,20,0,20,13,84,27,steelRoof);
- frustum(0,20,13.3,54,0,20,13.3,60,70,68);
- for(const s of [-1,1]){
-  const p=(i,r)=>[s*r*Math.cos(i*Math.PI/16),33.2,70+r*Math.sin(i*Math.PI/16)];
-  for(let i=0;i<8;i++)quad(p(i,3),p(i,10),p(i+1,10),p(i+1,3),71);
-  quad([s*3,33.2,64],[s*10,33.2,64],[s*10,33.2,70],[s*3,33.2,70],71);
- }
+ for(const s of [-1,1])frustum(65*s,0,14,81,75*s,0,3,95,25,23);
  capsule(shape,-42,42,15,[81,91,94],[27,24],steelRoof);
  capsule(shape,-51,51,19,[94,97],[27],steelRoof);
- // Rejoin the eight pieces before sampling each gold plaque, excluding the roof shadow.
- const text=composite([rows[6].slice(2,6).concat(rows[6].slice(10,14))],4);
- for(const x of [-38,0,38]){
+ for(const [i,x] of [-38,0,38].entries()){
   const point=(u,y,z)=>[x+u,y,97+z];
-  const face=(a,b,h)=>text(164+a,38+a*.5+(119-h)*.92);
-  for(const y of [-2,2])quad(point(-10,y,0),point(2,y,0),point(10,y,22),point(-10,y,22),y>0?face:71);
+  for(const y of [-2,2])quad(point(-10,y,0),point(2,y,0),point(10,y,22),point(-10,y,22),71);
+  quad(point(-10,2.1,4),point(4,2.1,4),point(4,2.1,18),point(-10,2.1,18),
+   (a,b,h)=>letters(14*i+a-x+10,115-h));
   quad(point(-10,-2,22),point(10,-2,22),point(10,2,22),point(-10,2,22),68);
   for(const u of [-10,10])quad(point(u<0?u:2,-2,0),point(u<0?u:2,2,0),point(u,2,22),point(u,-2,22),74);
  }
@@ -875,7 +877,7 @@ function apronWall([[t]]){
  const steps=corner?12:1;
  for(let i=0;i<steps;i++){
   const a=i*32/steps-16,b=(i+1)*32/steps-16;
-  for(const side of [-1,1])panel(a,b,side*7,0,side*7,21,across?(x,y,z)=>steelRoof(x,z):87);
+  for(const side of [-1,1])panel(a,b,side*7,0,side*7,21,across?steelRoof:87);
   for(let j=0;j<10;j++){
    const arc=k=>[-8*Math.cos(k*Math.PI/10),21+9*Math.sin(k*Math.PI/10)];
    panel(a,b,...arc(j),...arc(j+1),[11,10,9,8,7,6,7,8,9,11][j]);
@@ -919,7 +921,7 @@ function sunBeds(){
  const shape=model(),{quad}=shape;
  // The six copper bubbles are painted into a flat bed in the mask.
  const profile=[[-48,0],[-48,16],[-22,16],[-20,15],[-8,15],[-5,8],[48,8],[48,0]];
- extrusion(shape,-48,48,profile,[75,bedding,140,bedding,73,bedding,141],(x,y,z)=>bedding(y,z));
+ extrusion(shape,-48,48,profile,[75,bedding,140,bedding,73,bedding,141],bedding);
  for(const x of [-16,16])quad([x-1,-5,8.1],[x+1,-5,8.1],[x+1,41,8.1],[x-1,41,8.1],74);
  for(const y of [-4,20,41])quad([-47,y,8.1],[47,y,8.1],[47,y+1,8.1],[-47,y+1,8.1],73);
  const copper=tilePaint(247);
@@ -1010,7 +1012,7 @@ function terraces(){
  for(let i=0;i<4;i++){
   const y=-46+10*i,z=34+16*i;
   profile.push([y,z],[y,z+6],[y+1,z+9],[y+3,z+11],[y+5,z+12],[y+10,z+12]);
-  paints.push(i?79:(x,y,z)=>masonry(x,z),9,8,7,6,limestone);
+  paints.push(i?79:masonry,9,8,7,6,limestone);
  }
  profile.push([6,94],...profile.slice(0,-1).reverse().map(([y,z])=>[-y,z]));
  paints.push(limestone,...paints.slice().reverse());
@@ -1023,6 +1025,14 @@ function terraces(){
 }
 function senateBase(){
  const shape=model(),{quad}=shape;
+ // Unbroken bays from the inner arcade, outside ribbon and drum. Wrap
+ // each around the curve rather than projecting across the courtyard.
+ const arcade=detailSheet(8,16,(x,y)=>art[780*3185+(10+y)*65+16+x]);
+ const ribbon=detailSheet(7,14,(x,y)=>art[775*3185+(18+y)*65+34+x]);
+ const glazing=detailSheet(7,10,(x,y)=>art[753*3185+(21+y)*65+38+x]);
+ function bay(a,b,Z,sample,w,h){
+  quad(a,b,[b[0],b[1],Z],[a[0],a[1],Z],[sample(0,h),sample(w,h),sample(w,0),sample(0,0)]);
+ }
  // Carry the plinth under the stepped block and leave the approach road
  // between the two curved wings. Their end faces align with the lot edge.
  function drum(x,rx,ry,z,Z,color,cap){
@@ -1032,29 +1042,41 @@ function senateBase(){
    if(cap)quad([x,0,Z],p(i,Z),p(i+1,Z),[x,0,Z],cap);
   }
  }
- const top=(x,y)=>limestone(x*.6,y*.42);
+ const top=limestone;
  drum(-23,68,74,0,14,i=>i%2?85:84);
  drum(-23,70,76,14,16,80,top);
  for(const s of [-1,1]){
   const p=(i,r,z)=>[80-r*Math.cos(i*Math.PI/32),s*(28+r*Math.sin(i*Math.PI/32)),z];
   for(let i=0;i<16;i++){
-   for(const r of [52,82]){
-    quad(p(i,r,0),p(i+1,r,0),p(i+1,r,21),p(i,r,21),i%2?84:85);
-    const glass=(j,z)=>p(j,r+(r===52?-.25:.25),z);
-    for(const z of [4,12])quad(glass(i+.2,z),glass(i+.8,z),glass(i+.8,z+4),glass(i+.2,z+4),229);
-   }
+   bay(p(i,52,0),p(i+1,52,0),20,arcade,8,16);
+   const [x,y]=p(i,51.9,0);
+   shape.frustum(x,y,.55,0,x,y,.55,20,[84,84,82,83],80);
+   bay(p(i,82,0),p(i+1,82,0),20,ribbon,7,14);
+   for(const r of [52,82])quad(p(i,r,20),p(i+1,r,20),p(i+1,r,21),p(i,r,21),80);
    quad(p(i,52,21),p(i,82,21),p(i+1,82,21),p(i+1,52,21),top);
   }
-  for(const i of [0,16])quad(p(i,52,0),p(i,82,0),p(i,82,21),p(i,52,21),85);
-  for(let y=81;y<=106;y+=5)for(const z of [4,12])
-   quad([80.2,s*y,z],[80.2,s*(y+3),z],[80.2,s*(y+3),z+4],[80.2,s*y,z+4],229);
+  quad(p(0,52,0),p(0,82,0),p(0,82,21),p(0,52,21),85);
+  for(let y=80;y<110;y+=5){
+   bay([80,s*y,0],[80,s*(y+5),0],20,ribbon,7,14);
+   shape.frustum(80,s*y,.55,0,80,s*y,.55,20,83,80);
+  }
+  quad(p(16,52,20),p(16,82,20),p(16,82,21),p(16,52,21),80);
+  // Continue the arcade to the two gateposts, leaving the road open.
+  const gate=v=>[56-(v-16)*.8,s*v,0];
+  for(let y=16;y<52;y+=6){
+   const a=gate(y),b=gate(y+6);
+   bay(a,b,17,arcade,8,16);
+   quad([a[0],a[1],17],[b[0],b[1],17],[20,b[1],16.2],[20,a[1],16.2],top);
+  }
  }
  // The drum and its stepped shoulders nest against the east end of the terraces.
  for(const s of [-1,1])for(let i=0;i<4;i++){
   const y=s*(29-4*i),z=26+10*i;
   shape.frustum(5,y,5,16,5,y,5,z,[147,27,146,147],23);
  }
- drum(22,23,21,16,56,i=>i<6||i>=42?i%2?227:77:(x,y,h)=>masonry(x-y,h-32));
+ drum(22,23,21,16,56,i=>i<6||i>=42?86:masonry);
+ const pane=i=>[22+23.2*Math.cos(i*Math.PI/24),21.2*Math.sin(i*Math.PI/24),16];
+ for(let i=-6;i<6;i+=2)bay(pane(i),pane(i+2),56,glazing,7,10);
  drum(22,24,22,56,58,78,top);
  drum(22,16,15,58,62,133);
  drum(22,17,16,62,64,81,top);
@@ -1065,9 +1087,11 @@ function senateBase(){
  for(let i=0;i<24;i++)for(let j=0;j<5;j++)quad(dome(i,j),dome(i+1,j),dome(i+1,j+1),dome(i,j+1),[27,25,22,19,17][j]);
  for(const s of [-1,1]){
   const y=15*s;
-  shape.frustum(56,y,4,0,56,y,4,14,84,limestone);
-  quad([49,11*s,14],[60,11*s,14],[60,24*s,22],[49,24*s,22],limestone);
+  shape.frustum(56,y,4.5,0,56,y,3.5,14,[83,84,81,84],limestone);
+  extrusion(shape,48,61,[[10*s,13],[10*s,18],[22*s,22],[25*s,22],[25*s,13]],
+   [82,top,top,82],81);
  }
+ extrusion(shape,40,60,[[-12,11],[-12,18],[12,18],[12,11]],[83,top,83],84);
  for(const y of [-9,9])shape.frustum(22,y,1.4,64,22,y,.65,80,[26,27,24,25],21);
  return shape;
 }

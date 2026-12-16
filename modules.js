@@ -19,15 +19,98 @@ function composite(rows,size=1){
  }
  return sheet(image,w,h);
 }
-function sheet(image,w,h){
- if(sheetX+w+15>atlasWidth){sheetX=8;sheetY+=rowHeight+12;rowHeight=0}
- const ox=sheetX,oy=sheetY;sheetX+=w+15;rowHeight=Math.max(rowHeight,h);
+function sheet(image,w,h,gap=15){
+ if(sheetX+w+gap>atlasWidth){sheetX=8;sheetY+=rowHeight+12;rowHeight=0}
+ const ox=sheetX,oy=sheetY;sheetX+=w+gap;rowHeight=Math.max(rowHeight,h);
  if(sheetX>atlasWidth||oy+h>=atlasHeight-1)throw Error('Composite atlas overflow');
  sheets.push({x:ox,y:oy,w,image});
  return (u,v)=>[ox+clamp(u,1,w-2),oy+clamp(v,1,h-2)];
 }
 const stack=(...tiles)=>composite(tiles.map(t=>[t]));
 const turnXY=(x,y,k)=>[[x,y],[-y,x],[-x,-y],[y,-x]][k];
+// Clean rectangles from CITY, clear of rubble, lettering and neighbouring floors.
+// Each palette ramp uses the relief of one material. Shift its midtone for trim
+// and shaded faces without crossing into a different material at dusk.
+// The first matching ramp wins. Overlap lets darker shades borrow a highlight.
+// low, high, sprite, left, top, width, height, source midtone
+const finishes=[
+ [6,11,490,19,8,14,10,7], [16,19,229,45,18,11,10,17],
+ [20,25,398,20,30,16,8,23], [25,27,558,7,24,18,9,27],
+ [28,39,317,34,16,14,10,36], [52,63,384,24,27,6,8,106],
+ [64,65,770,30,11,11,11,64], [66,75,248,23,21,9,8,72],
+ [76,85,766,16,16,32,9,84], [85,87,206,13,27,12,8,87],
+ [88,99,907,40,8,7,4,93], [100,111,384,24,27,6,8,106],
+ [112,123,900,18,9,29,13,122], [124,135,638,27,15,22,12,129],
+ [136,142,247,11,30,8,4,140], [143,147,476,10,10,10,10,21],
+ [148,159,370,32,5,7,7,149], [172,183,672,22,20,13,8,178],
+ [184,195,523,29,21,20,12,22], [196,207,229,45,18,11,10,17],
+ [208,215,770,30,11,11,11,64], [224,229,909,26,23,10,8,225],
+ [230,244,476,10,10,10,10,21]
+];
+const materials=new Map();
+const panelSize=80;
+function material(c){
+ if(!materials.has(c)){
+  const finish=finishes.find(([a,b])=>c>=a&&c<=b);
+  if(!finish)return;
+  const [lo,hi,t,u,v,w,h,mid]=finish;
+  const contrast=lo===6||lo===66?1:2;
+  const image=new Uint8Array(panelSize*panelSize);
+  for(let y=0;y<panelSize;y++)for(let x=0;x<panelSize;x++){
+   let source=art[t*3185+(v+y%h)*65+u+x%w];
+   // The Senate's stone mixes warm and cool flecks from two other ramps.
+   if(t===766)source=source===144?85:source===194?83:source;
+   const relief=source?clamp(source-mid,-contrast,contrast):0;
+   image[y*panelSize+x]=clamp(c+relief,lo,hi);
+  }
+  // Each panel already has six texels of internal padding on both sides.
+  materials.set(c,{sample:sheet(image,panelSize,panelSize,8),image,w,h});
+ }
+ return materials.get(c);
+}
+// Stagger small intact patches from the indexed sprite. The offset depends on
+// the patch alone, so it stays fixed across camera moves and palette changes.
+function wallPanel({image,w,h}){
+ const wall=new Uint8Array(image.length);
+ for(let y=0;y<panelSize;y++)for(let x=0;x<panelSize;x++){
+  const row=y>>1,col=(x+(row&1))>>1;
+  const id=Math.imul(row*panelSize+col,0x9e3779b1);
+  const seed=Math.imul(id^(id>>>16),0x85ebca6b);
+  const u=(x+(seed>>>16))%w,v=(y+(seed&65535))%h;
+  wall[y*panelSize+x]=image[v*panelSize+u];
+ }
+ return sheet(wall,panelSize,panelSize,8);
+}
+// Finish each unique model before instancing. Project along the dominant normal
+// (including triangle fans), keeping adjacent panels in the same local phase.
+function clad(shape){
+ const v=shape.vertices;
+ for(let i=0;i<v.length;i+=48){
+  if(!v[i+6])continue;
+  const c=Math.floor(v[i+4]),finish=material(c);
+  if(!finish)continue;
+  const {w,h}=finish;
+  const a=[0,1,2].map(j=>v[i+16+j]-v[i+j]),b=[0,1,2].map(j=>v[i+40+j]-v[i+8+j]);
+  const n=[0,1,2].map(j=>Math.abs(a[(j+1)%3]*b[(j+2)%3]-a[(j+2)%3]*b[(j+1)%3]));
+  const axis=n.findIndex(x=>x>=Math.max(...n)-1e-7);
+  // The diagonal cross product gives twice the projected area. Leave cyan glass,
+  // roofs and details smaller than one 32 by 16 tile face alone.
+  const wall=axis!==2&&n[axis]>=2*32*16&&!(c>=224&&c<=229);
+  const sample=wall?(finish.wall??=wallPanel(finish)):finish.sample;
+  function coordinate(j,period,sign){
+   const values=[0,8,16,40].map(k=>sign*v[i+j+k]),low=Math.min(...values),span=Math.max(...values)-low;
+   const start=wall?clamp(panelSize/2+low,6,Math.max(6,panelSize-6-span))
+                   :6+low-period*Math.floor((low+1e-7)/period);
+   const scale=Math.min(1,(panelSize-6-start)/Math.max(1,span));
+   return k=>start+(sign*v[k+j]-low)*scale;
+  }
+  const u=coordinate(axis===0?1:0,w,1),t=coordinate(axis===2?1:2,h,axis===2?1:-1);
+  for(let k=i;k<i+48;k+=8){
+   [v[k+4],v[k+5]]=sample(u(k),t(k));v[k+6]=0;
+  }
+ }
+ return shape;
+}
 function model({shadows=false}={}){
  const vertices=[];
  function quad(a,b,c,d,paint,light=1,receiver=+shadows){
@@ -123,7 +206,7 @@ function makeWall(bend,inside,top){
  for(const i of [0,steps])quad(point(i,[2,-2]),point(i,[30,-2]),point(i,[30,13.5]),point(i,[2,13.5]),26);
  return shape;
 }
-const vent=makeVent(),vents=[],walls=new Map();
+const vent=clad(makeVent()),vents=[],walls=new Map();
 for(let p=10000;p<layout.length;p++){
  const t=layout[p];
  if(t>=122&&t<=125){
@@ -136,7 +219,7 @@ for(let p=10000;p<layout.length;p++){
  const bend=t<118,inside=t<114,top=!(layout[p+10000]>=110&&layout[p+10000]<=133);
  const k=bend?[2,3,1,0][(t-110)%4]:[2,3,1,0][t-118];
  const key=4*Number(bend)+2*Number(inside)+Number(top);
- if(!walls.has(key))walls.set(key,makeWall(bend,inside,top));
+ if(!walls.has(key))walls.set(key,clad(makeWall(bend,inside,top)));
  place(walls.get(key),p,k);
 }
 
@@ -186,7 +269,7 @@ for(let p=0;p<layout.length;p++)if(layout[p]===573){
  for(let z=0;z<9;z++)rows.push([-101,-100,-99,-1,0,1,99,100,101].map(d=>layout[base+z*10000+d]));
  if(rows[8].some(t=>t<565||t>573))continue;
  // Only the corner shafts reach the pavement. Keep the grove under the centre.
- const tower=place(makeTower(rows),base,0,0,62);
+ const tower=place(clad(makeTower(rows)),base,0,0,62);
  for(let z=0;z<9;z++)for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
   const pos=base+z*10000+100*j+i;
   if(z||layout[pos]>=359){replaced.add(pos);modules.set(pos,tower)}
@@ -224,7 +307,7 @@ function house(tall){
  frustum(0,0,15,96,0,0,16,104,159,roof);
  return shape;
 }
-const homes=[house(false),house(true)],raised=[];
+const homes=[clad(house(false)),clad(house(true))],raised=[];
 for(let p=0;p<layout.length;p++)if(layout[p]===908){
  const tall=layout[p+20000]===948;
  const recipe=tall?[908,907,948,951,951,950,896]:[908,907,906,904,908,907,896];
