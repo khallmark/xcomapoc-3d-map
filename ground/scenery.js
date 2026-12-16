@@ -367,8 +367,10 @@ function seating(out,n) {
     const dir=n<217?0:n<223 && n!==219?1:n<227?2:3;
     const step=[0,5,10,15,-5, 0,5,15,10,15,-5, 0,5,10,-5, 0,5,10,15,-5][n-212];
     const orient=([x,y,z])=>[[y,x,z],[x,24-y,z],[24-y,x,z],[x,y,z]][dir];
+    // The platform sides take the sprite's paint. A thin swatch slab
+    // covers the top, which the chairs hide in the art.
     if (step>0) {
-        block(out,orient,0,0,0,24,24,step,106);
+        block(out,orient,0,0,0,24,24,step-.7);
         block(out,orient,0,0,step-.7,24,24,step+.1,72);
     }
     const [ox,oy]=[[0,0],[-1,-2.5],[-1,-1.25],[0,0]][dir];
