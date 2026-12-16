@@ -40,46 +40,39 @@ function exteriors({rectangles:r,model,instances}){
  }
 }
 
-// Paint a new low-resolution swatch in each face's own coordinates. Average
-// four samples, discard alpha, quantize to RGB444 and pad for interpolation.
-// Repeated windows, panels, and trees share one swatch.
+// Keep the projected pixel grid, including the 2:1 diagonals the upscaler
+// follows. Flattening each face into a smaller rectangle loses thin frames.
+// Pack only the used regions, still without alpha and with RGB444 per palette.
 function materials(scene){
  const images=[scene.paint(),scene.paint(scene.evening)];
  const size=4096,data=new Uint32Array(size*size),cache=new Map(),rows=new Map();
  let next=0;
- function color(u,v,flat){
+ function color(u,v){
   if(u===-1&&v===-1)return 0x454334;
-  const x=Math.floor(u),y=Math.floor(v),stride=scene.atlasWidth;
-  // Curved glazing interpolates along the last palette row, never below it.
-  if(y===scene.atlasHeight-1)flat=true;
-  const p=4*(y*stride+x),dx=flat?0:u-x<.5?-4:4,dy=flat?0:v-y<.5?-4*stride:4*stride;
+  const p=4*(v*scene.atlasWidth+u);
   let packed=0;
-  for(const pixels of images)for(let c=p;c<p+3;c++){
-   const sum=pixels[c]+pixels[c+dx]+pixels[c+dy]+pixels[c+dx+dy];
-   packed=packed*16+Math.round(sum/68);
-  }
+  for(const pixels of images)for(let c=p;c<p+3;c++)packed=packed*16+Math.round(pixels[c]/17);
   if(!Number.isFinite(packed))throw Error(`Invalid swatch sample at ${u},${v}`);
   return packed;
  }
  function swatch(v,start){
-  const uv=[0,8,16,40].map(j=>[v[start+j+4],v[start+j+5]]),flat=v[start+6];
-  const key=uv.join();
+  const u=[0,8,16,40].map(j=>v[start+j+4]),t=[0,8,16,40].map(j=>v[start+j+5]);
+  const left=Math.floor(Math.min(...u)),top=Math.floor(Math.min(...t));
+  const w=Math.max(1,Math.ceil(Math.max(...u))-left),h=Math.max(1,Math.ceil(Math.max(...t))-top);
+  const key=[left,top,w,h].join();
   if(cache.has(key))return cache.get(key);
-  const span=(a,b)=>Math.hypot(uv[a][0]-uv[b][0],uv[a][1]-uv[b][1]);
-  const samples=(a,b,c,d)=>Math.min(64,Math.max(1,Math.ceil(Math.max(span(a,b),span(c,d))*.5)));
-  const w=samples(0,1,3,2),h=samples(0,3,1,2);
-  let row=rows.get(h);
+  // Group similar heights so a single tall facade doesn't reserve a whole row.
+  const band=2**Math.ceil(Math.log2(h+4));
+  let row=rows.get(band);
   if(!row||row.x+w+4>size){
-   row={x:0,y:next};rows.set(h,row);next+=h+4;
+   row={x:0,y:next};rows.set(band,row);next+=band;
    if(next>=size)throw Error('Surface sheet overflow');
   }
   const x=row.x+2,y=row.y+2;row.x+=w+4;
   for(let j=-2;j<h+2;j++)for(let i=-2;i<w+2;i++){
-   const a=(Math.min(w-1,Math.max(0,i))+.5)/w,b=(Math.min(h-1,Math.max(0,j))+.5)/h;
-   const coord=k=>(1-b)*((1-a)*uv[0][k]+a*uv[1][k])+b*((1-a)*uv[3][k]+a*uv[2][k]);
-   data[(y+j)*size+x+i]=color(coord(0),coord(1),flat);
+   data[(y+j)*size+x+i]=color(left+Math.min(w-1,Math.max(0,i)),top+Math.min(h-1,Math.max(0,j)));
   }
-  const result=[x,y,w,h];cache.set(key,result);return result;
+  const offset=[x-left,y-top];cache.set(key,offset);return offset;
  }
  return {swatch,pixels:()=>data.subarray(0,size*(next+1))};
 }
@@ -91,11 +84,11 @@ function bake(scene){
   if(!models.has(shape)){
    const v=shape.vertices,mesh=[];
    for(let i=0;i<v.length;i+=48){
-    const [u,t,w,h]=swatch(v,i);
+    const [du,dv]=swatch(v,i);
     for(const j of [0,8,16,40]){
      const p=i+j;
      mesh.push(...v.slice(p,p+3).map(a=>Math.round(a*128)),Math.round(v[p+3]*1024),
-               u+(j===8||j===16?w:0),t+(j>=16?h:0),v[p+6]|(v[p+7]<<1));
+               du+Math.round(v[p+4]),dv+Math.round(v[p+5]),v[p+6]|(v[p+7]<<1));
     }
    }
    if(mesh.some(a=>!Number.isInteger(a)||Math.abs(a)>32767))throw Error('Invalid vertex');
