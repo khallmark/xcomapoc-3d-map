@@ -113,7 +113,9 @@ if(roster){
  console.log(`Characters: ${catalog.length} appearances, ${need.size} files, ${(bytes/1048576).toFixed(1)} MiB`);
 }else console.log('Characters: disabled');
 console.log(`City sprite comparisons: ${sprites?'enabled':'disabled'}`);
+files.set('study.js',source('study.js'));
 let page=source('explore.template').replace('/*private*/',()=>source('decode.js')+source('public.js'))
+ .replace('<script>','<script src="study.js"></script><script>')
  .replace('id="ground" hidden','id="ground"')
  .replace('/*landmarks*/','').replace(/<button class="source"[^>]*>[^<]*<\/button\s*>/g,'')
  .replace('original sampling','point sampling');

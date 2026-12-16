@@ -3,9 +3,11 @@
 // the edges for shadows from the highest (160 unit) buildings.
 const sunlight=`
 uniform bool casting;
-const vec3 toSun=vec3(-1.,.5,1.);
+uniform vec3 toSun;
+uniform float evening;
 vec3 lightSpace(vec3 point){
  vec2 ground=point.xy-point.z*toSun.xy;
+ if(evening>=0.)return vec3((ground+8.+160.*max(toSun.xy,vec2(0.)))/(3216.+160.*abs(toSun.xy)),(168.-point.z)/192.);
  return vec3((ground+vec2(8.,88.))/3376.,(168.-point.z)/192.);
 }`;
 const projection=`
@@ -88,6 +90,11 @@ flat in vec4 tile;
 uniform int style;
 uniform bool upscale,unpainted;
 uniform sampler2D atlas,shadows;
+${window.relief}
+uniform highp sampler3D voxels;
+uniform highp sampler2D street;
+uniform float night;
+uniform int passView;
 out vec4 color;
 vec2 lookup(float id){return vec2(mod(id,32.)*80.,floor(id/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));}
 // Reconstruct between texel centers in sprite space. Favor the diagonal whose
@@ -156,6 +163,59 @@ float shadowCoverage(float receiver){
  }
  return coverage;
 }
+vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
+ vec4 m=texture(materials,coord/size);
+ bool flatColor=tile.z==1. || coord.y>size.y-1.;
+ vec3 albedo=flatColor?paint:paint*m.b*1.992;
+ vec3 N=mappedNormal(n,world,coord,flatColor?vec2(0.):(m.rg-.502)*1.5);
+ if(passView==1)return albedo;
+ if(passView==2)return N*.5+.5;
+ if(passView==5)return paint;
+ vec3 q=(world+9.*n+vec3(0,0,3))/vec3(3200,3200,192);
+ float nearShade=texture(voxels,q).r;
+ float overhead=textureLod(voxels,q+vec3(0,0,.075),1.).r;
+ float ao=clamp(1.-.38*nearShade-.58*overhead,.38,1.);
+ if(passView==3)return vec3(ao);
+ vec3 eye=normalize(vec3(angle.xy*angle.w,angle.z));
+ vec3 sun=normalize(toSun);
+ vec3 p=lightSpace(vec3(world.xy,receiver));
+ float visibility=.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
+                       textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)));
+ float glass=smoothstep(.14,.43,paint.b-paint.r)*smoothstep(.26,.64,paint.b);
+ float metal=smoothstep(.45,.85,min(paint.r,paint.b));
+ float gloss=max(glass,.68*metal);
+ vec3 sky=mix(vec3(.57,.63,.73),vec3(.36,.41,.59),evening)+.09*N.z;
+ vec3 key=mix(vec3(.54,.45,.32),vec3(1.18,.62,.23),evening);
+ vec3 halfWay=normalize(eye+sun);
+ float shine=pow(max(0.,dot(N,halfWay)),mix(10.,56.,gloss));
+ vec3 day=albedo*sky*ao+key*visibility*(albedo*max(0.,dot(N,sun))+shine*(.06+.55*gloss));
+ vec3 moon=albedo*(vec3(.16,.225,.39)*ao+vec3(.16,.21,.32)*visibility*max(0.,dot(N,sun)));
+ float fresnel=pow(1.-clamp(dot(eye,N),0.,1.),3.);
+ vec3 rgb=mix(day,moon,night)+vec3(.38,.68,1.)*gloss*(.07+.42*fresnel);
+ // Only use the warm dusk ramp on vertical glazing. Break up large continuous panes by floor.
+ float u=abs(n.x)>abs(n.y)?world.y:world.x;
+ vec2 pane=vec2(u/5.,world.z/6.);
+ vec2 edge=abs(fract(pane)-.5);
+ float mask=(1.-smoothstep(.33,.46,edge.x))*(1.-smoothstep(.25,.38,edge.y));
+ float seed=fract(sin(dot(floor(pane),vec2(17.37,35.2)))*413.7);
+ float panes=mix(mask*step(.38,seed),.21,smoothstep(.25,.9,length(fwidth(pane))));
+ float windowLight=max(m.a,glass*.8)*panes*(1.-smoothstep(.08,.35,abs(n.z)))*step(21.,world.z);
+ vec3 emission=mix(vec3(1.,.38,.06),vec3(1.,.81,.37),seed)*windowLight*1.12;
+ rgb*=1.-.8*night*windowLight;
+ ivec2 cell=ivec2(world.xy/8.);
+ vec4 lamp=texelFetch(street,cell,0)*255.;
+ if(lamp.w>0.){
+  vec3 delta=vec3(vec2(cell)*8.+4.+(lamp.xy-128.)*.5,lamp.z)-world;
+  float dist=length(delta),spot=1.-smoothstep(12.,35.,dist);
+  float beam=smoothstep(.34,.95,delta.z/max(.01,dist));
+  float head=(1.-smoothstep(2.9,4.,length(delta.xy)))*(1.-smoothstep(.8,1.3,abs(delta.z)));
+  vec3 warm=vec3(1.,.66,.29);
+  emission+=warm*head*1.2;
+  rgb+=night*warm*(albedo+.07)*spot*beam*(.13+.81*max(0.,dot(N,normalize(delta))));
+ }
+ if(passView==4)return emission;
+ return rgb+night*emission;
+}
 vec3 lightSurface(vec3 paint,vec3 n,float receiver){
  vec3 eye=flight?normalize(center-world):normalize(vec3(angle.xy*angle.w,angle.z));
  vec3 sun=normalize(toSun);
@@ -213,7 +273,8 @@ void main(){
   // Paved lots receive shadows at the sidewalk height in both lighting modes.
   bool paving=tile.w==2.;
   float receiver=world.z+(paving?2.:0.);
-  if(lighting)rgb=lightSurface(sampleColor.rgb,normal,receiver);
+  if(evening>=0.)rgb=relight(sampleColor.rgb,normal,coord,size,receiver);
+  else if(lighting)rgb=lightSurface(sampleColor.rgb,normal,receiver);
   else{
    float brightness=tile.y==-2.?tile.x:paving?1.:.56+.46*light;
    if(tile.w>0.){
@@ -350,11 +411,20 @@ function upload(unit,name,w,h,bytes){
  gl.uniform1i(uniform(name),unit);
  return gl.getParameter(gl.TEXTURE_BINDING_2D);
 }
-const atlas=upload(0,'atlas',atlasWidth,atlasHeight,paint());upload(1,'shadows',3200,3200,shade);
+const dayPixels=paint(),atlas=upload(0,'atlas',atlasWidth,atlasHeight,dayPixels);
+window.materialMap(gl,atlasWidth,atlasHeight,dayPixels,surface);
+gl.uniform1i(uniform('materials'),5);
+gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_3D,gl.createTexture());
+gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,400,400,24,0,gl.RED,gl.UNSIGNED_BYTE,occupancy);
+gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAX_LEVEL,1);
+for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T,gl.TEXTURE_WRAP_R])gl.texParameteri(gl.TEXTURE_3D,axis,gl.CLAMP_TO_EDGE);
+gl.generateMipmap(gl.TEXTURE_3D);gl.uniform1i(uniform('voxels'),6);
+gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,400,400,0,gl.RGBA,gl.UNSIGNED_BYTE,lights);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.uniform1i(uniform('street'),7);
+upload(1,'shadows',3200,3200,shade);
 let comparisonShade;
-// Static scene: draw both sets of triangles from the sun just once. Unlike
-// the height field, this leaves space for light to pass under raised spans.
-function bakeSun(){
+function createSun(){
  const size=3376,depth=gl.createTexture(),frame=gl.createFramebuffer();
  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
  gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,size,size);
@@ -365,15 +435,83 @@ function bakeSun(){
  gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Cannot create the sun shadow map.');
  gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(uniform('sunDepth'),2);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ let last,box;
+ return hour=>{
+ const corners=[];
+ for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [0,160])corners.push(plane(x*innerWidth,y*innerHeight,z));
+ const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
+ if(last===hour && corners.every(([x,y])=>x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom))return;
+ last=hour;
+ box={left:Math.min(...xs)-100,right:Math.max(...xs)+100,top:Math.min(...ys)-100,bottom:Math.max(...ys)+100};
+ const t=hour===null?0:hour>19?1-(hour-19)*.43:clamp((hour-12)/5,-1,1);
+ gl.uniform1f(uniform('night'),hour===null?0:clamp((hour-17)/2,0,1));
+ const sun=hour===null?[-1,.5,1]:[2.1*t,.37-.9*t*t,1];
+ gl.uniform3fv(uniform('toSun'),sun);
+ gl.uniform1f(uniform('evening'),hour===null?-1:t*t);
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,null);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
  gl.viewport(0,0,size,size);gl.clear(gl.DEPTH_BUFFER_BIT);
  gl.disable(gl.CULL_FACE);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.25,6);
  gl.uniform1i(uniform('casting'),1);
  gl.drawElements(gl.TRIANGLES,rectangles.length/8*6,gl.UNSIGNED_INT,0);
  gl.bindVertexArray(detailVAO);gl.uniform1i(uniform('detail'),1);
- gl.drawArrays(gl.TRIANGLES,0,vertexCount);
+ // Include offscreen casters up to the maximum projected building height.
+ let first=-1,end;
+ function flush(){if(first>=0)gl.drawArrays(gl.TRIANGLES,first,end-first);first=-1}
+ for(const {x,y,radius,first:start,n} of instances){
+  const r=radius+4,dx=160*sun[0],dy=160*sun[1];
+  if(x+r<box.left+Math.min(dx,0)||x-r>box.right+Math.max(dx,0)||
+     y+r<box.top+Math.min(dy,0)||y-r>box.bottom+Math.max(dy,0)){flush();continue}
+  if(first<0)first=start;
+  end=start+n;
+ }
+ flush();
  gl.bindVertexArray(null);gl.uniform1i(uniform('detail'),0);gl.uniform1i(uniform('casting'),0);
  gl.enable(gl.CULL_FACE);gl.disable(gl.POLYGON_OFFSET_FILL);
- gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(frame);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  gl.bindTexture(gl.TEXTURE_2D,depth);
+ gl.activeTexture(gl.TEXTURE0);
+ };
 }
-bakeSun();
+const bakeSun=createSun();
+
+// Half-resolution light bleed. Reuse the same mip chain while orbiting.
+const glowProgram=link(`#version 300 es
+out vec2 st;
+void main(){st=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;gl_Position=vec4(st*2.-1.,0.,1.);}`,
+`#version 300 es
+precision highp float;
+uniform sampler2D image;
+uniform float strength;
+in vec2 st;
+out vec4 color;
+void main(){
+ vec3 a=textureLod(image,st,1.6).rgb,b=textureLod(image,st,3.3).rgb;
+ vec3 halo=a*smoothstep(.32,.8,a.r)*.23+b*smoothstep(.16,.55,b.r)*.41;
+ color=vec4(halo*strength,0.);
+}`);
+const glowTexture=gl.createTexture(),glowFrame=gl.createFramebuffer();
+let glowW,glowH;
+function bloom(strength){
+ const w=Math.ceil(city.width/2),h=Math.ceil(city.height/2);
+ gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,glowTexture);
+ gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,glowFrame);
+ if(w!==glowW || h!==glowH){
+  glowW=w;glowH=h;
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,4);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+  gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,glowTexture,0);
+ }
+ gl.blitFramebuffer(0,0,city.width,city.height,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.LINEAR);
+ gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.generateMipmap(gl.TEXTURE_2D);
+ gl.useProgram(glowProgram);
+ gl.uniform1i(gl.getUniformLocation(glowProgram,'image'),8);
+ gl.uniform1f(gl.getUniformLocation(glowProgram,'strength'),strength);
+ gl.disable(gl.CULL_FACE);gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE_MINUS_DST_COLOR,gl.ONE);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
+ gl.useProgram(program);gl.activeTexture(gl.TEXTURE0);
+}

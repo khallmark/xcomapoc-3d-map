@@ -20,13 +20,12 @@ button[aria-pressed=true], button[aria-pressed=true]:hover:not(:disabled) { back
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 #location button, #minus, #plus { font-size: 23px; font-weight: 400; }
 #modes { margin-left: auto; }
-#city, #roster { display: flex; align-items: center; color: #ffce87; font-weight: 600; text-decoration: none; padding: 10px; white-space: nowrap; border-radius: 6px; }
-#city .short { display: none; }
-#city:hover, #roster:hover { background: #25394c; }
-#city ~ #brand { border-left: 1px solid var(--line); padding-left: 20px; }
+#city { color: #ffce87; font-weight: 600; text-decoration: none; padding: 10px; white-space: nowrap; border-radius: 6px; }
+#city:hover { background: #25394c; }
+#city + #brand { border-left: 1px solid var(--line); padding-left: 20px; }
 #city ~ #modes [aria-pressed=true] { color: #0d2535; background: #94e3f1; }
 @media(max-width: 770px) {
-  #city, #roster { order: 1; }
+  #city { order: 1; }
   #city ~ #modes { order: 2; margin: 0 0 0 auto; }
   #city ~ #layout { width: 39%; }
 }
@@ -34,21 +33,17 @@ button[aria-pressed=true], button[aria-pressed=true]:hover:not(:disabled) { back
   #city ~ #location { flex-basis: 50%; }
 }
 @media(max-width: 1380px) {
-  #city ~ #brand { display: none; }
+  #city + #brand { display: none; }
 }
 @media(max-width: 950px) {
   #modes svg { display: none; }
-  #modes button, #city, #roster { padding: 0 6px; font-size: 12px; min-height: 34px; }
+  #modes button, #city { padding: 0 6px; font-size: 12px; min-height: 34px; }
 }
-@media(max-width: 480px) {
-  #city .short { display: inline; }
-  #city .long { display: none; }
-}
-@media(max-width: 390px) {
-  #modes button, #city, #roster { padding: 0 3px; }
+@media(max-width: 370px) {
+  #modes button, #city { padding: 0 3px; }
 }
 @media(max-width: 350px) {
-  #modes button, #city, #roster { font-size: 11px; }
+  #modes button, #city { font-size: 11px; }
   #camera button { gap: 3px; }
   #camera i { margin: 0; }
 }
