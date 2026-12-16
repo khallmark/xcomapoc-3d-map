@@ -148,7 +148,7 @@ function stormFrame(ctx,time,age,power,newStrike){
  const detailed=flying || s*targetW/innerWidth>=.85;
  const changed=flash!==power || active && detailed && time-lastWater>=(window.touchGPU?83:50) || !active && waterTime>=0;
  flash=active?power:0;waterTime=active?time*.001:-1;
- if(changed && !document.hidden && !queued && targetW && !lightingPass && sunHour!==null && picture.hidden &&
+ if(changed && !document.hidden && !queued && !inMotion && targetW && !lightingPass && sunHour!==null && picture.hidden &&
     (!flying || paused && hangar.hidden) && !gl.isContextLost()){
   lastWater=time;reflectScene();
  }

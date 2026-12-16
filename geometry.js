@@ -27,8 +27,10 @@ function worldVertices({shape,x,y,z,k,first,n}){
 function detailHeight(px,py,dx=0,dy=0){
  let best=0;
  for(const item of instances){
-  const {x,y,radius,first,n}=item;
-  if(Math.abs(px+dx*80-x)>radius+80*Math.abs(dx)||Math.abs(py+dy*80-y)>radius+80*Math.abs(dy))continue;
+  const {x,y,radius,first,n,low,high}=item;
+  if(high<=best)continue;
+  const mid=(low+high)*.5,half=(high-low)*.5;
+  if(Math.abs(px+dx*mid-x)>radius+half*Math.abs(dx)||Math.abs(py+dy*mid-y)>radius+half*Math.abs(dy))continue;
   const v=sharedShapes?worldVertices(item):detailData.subarray(first*8,(first+n)*8);
   for(let i=0;i<v.length;i+=24){
    const z=v[i+2],b=v[i+10]-z,c=v[i+18]-z;

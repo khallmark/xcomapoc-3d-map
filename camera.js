@@ -20,17 +20,18 @@ function plane(u,v,z=Z){
  const a=Math.cos(angle),b=Math.sin(angle),d=(v/s+(z-Z)*vertical(tilt))/Math.sin(tilt);
  return [X+b*u/s+a*d,Y-a*u/s+b*d];
 }
-let sunHour=21,lightingPass=0,raining=true,flightZoom;
+let sunHour=21,lightingPass=0,raining=true,flightZoom,inMotion=false;
 function draw(moving=false){
+ inMotion=moving;
  queued=false;
  if(fit)s=fitScale();
  bakeSun(sunHour);
- const budget=window.touchGPU?(moving?540000:1600000):(moving?860000:3600000);
+ const budget=window.touchGPU?(moving?360000:1600000):(moving?720000:3600000);
  const w=innerWidth,h=innerHeight,k=Math.min(moving?1:devicePixelRatio,Math.sqrt(budget/(w*h)));
  const fast=flying&&moving,density=fast?k*quality:k;
  const width=Math.round(w*density),height=Math.round(h*density);
  if(!picture.hidden)drawSprites(width,height);
- if(picture.hidden||!divider.hidden)drawCity(w,h,width,height,fast);
+ if(picture.hidden||!divider.hidden)drawCity(w,h,width,height,moving);
  if(flying)return;
  ctx.putImageData(mini,0,0);ctx.beginPath();
  for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
@@ -42,7 +43,8 @@ function draw(moving=false){
  $('scale').textContent=(s/fitScale(30*rad,27*rad)).toFixed(1)+'×';
  $('reset').firstElementChild.style.transform=`rotate(${45-angle/rad}deg)`;
 }
-function drawCity(w,h,pixelWidth,pixelHeight,fast){
+function drawCity(w,h,pixelWidth,pixelHeight,moving){
+ const fast=flying && moving;
  if(city.width!==pixelWidth||city.height!==pixelHeight){city.width=pixelWidth;city.height=pixelHeight}
  const reflective=sunHour!==null && (!lightingPass || lightingPass===8);
  if(reflective)beginReflections(pixelWidth,pixelHeight);
@@ -50,6 +52,9 @@ function drawCity(w,h,pixelWidth,pixelHeight,fast){
  const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=flying?Math.cos(tilt):vertical(tilt);
  const focal=Math.min(.82*w,Math.max(Math.min(.58*w,1.04*h),.86*h));
  const visibility=fast?Math.max(650*quality,Math.min(440,2*Z)):880;
+ if(moving && !lightingPass && sunHour!==null && !style && picture.hidden && $('mesh')?.getAttribute('aria-pressed')!=='true'){
+  activeProgram=travelProgram;gl.useProgram(activeProgram);
+ }
  gl.uniform1f(uniform('wet'),raining?1:0);
  if(fast && sunHour===null){
   activeProgram=movingProgram;gl.useProgram(activeProgram);
@@ -64,7 +69,8 @@ function drawCity(w,h,pixelWidth,pixelHeight,fast){
  gl.uniform2f(uniform('scale'),zoom*2/w,zoom*2/h);gl.uniform1i(uniform('style'),style);
  function visible(dx,dy,r,low=0,high=160){
   const side=Math.abs(dx*b-dy*a),depth=dx*a+dy*b;
-  if(!flying)return side<=w/(2*s)+r&&Math.abs(depth*t-(80-Z)*c)<=h/(2*s)+r*t+80*c;
+  if(!flying)return side<=w/(2*s)+r && depth*t-(high-Z)*c<=h/(2*s)+r*t &&
+                    (low-Z)*c-depth*t<=h/(2*s)+r*t;
   // Bound the whole vertical column, including bridges and rooftop details.
   if(dx*dx+dy*dy>(visibility+r)**2)return false;
   const mid=((low+high)*.5-Z)*Math.sqrt(2/3),half=(high-low)*.5*Math.sqrt(2/3);
@@ -97,8 +103,8 @@ function drawCity(w,h,pixelWidth,pixelHeight,fast){
   if(flying)drawPatrol(focal);
   gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
  }
- if(fast){activeProgram=program;gl.useProgram(program)}
- if(reflective){flightZoom=focal;reflectScene();repaintWeather()}
+ if(activeProgram!==program){activeProgram=program;gl.useProgram(program)}
+ if(reflective){flightZoom=focal;reflectScene(moving);repaintWeather()}
 }
 function update(){
  if(flying)return;
@@ -259,10 +265,12 @@ if (!$('ground').hidden) {
 }
 const repaintWeather=window.study(true,(hour,pass,rain)=>{
  if(targetW && raining===rain && lightingPass===pass && sunHour===hour)return;
+ const scrubbing=hour!==null && sunHour!==null && hour!==sunHour;
  raining=rain;
  lightingPass=pass;
  gl.uniform1i(uniform('passView'),pass);
  sunHour=hour;
+ if(scrubbing && !flying){update();return}
  if(!queued){queued=true;requestAnimationFrame(()=>{if(queued)draw()})}
 },stormFrame);
 if(url.searchParams.has('bench'))window.renderStudy=h=>{if(h!==undefined)sunHour=h;draw()};

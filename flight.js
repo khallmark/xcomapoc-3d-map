@@ -39,7 +39,7 @@ function flightFrame(now){
  if(controls)angle=controls.angle;
  clock=battle.ticks/144;
  ride();
- draw(!paused||keys.size>0);
+ draw(!paused||keys.size>0||!!drag);
  if(!paused||keys.size)animation=requestAnimationFrame(flightFrame);
 }
 function refreshFlight(){
@@ -116,7 +116,11 @@ cockpit.onpointermove=e=>{
  angle=drag[3]+(e.clientX-drag[1])*.005;tilt=clamp(drag[4]+(e.clientY-drag[2])*.004,-1.2,1.45);
  if(following)follow(false);else if(paused&&!keys.size)refreshFlight();
 };
-cockpit.onlostpointercapture=e=>{if(e.pointerId===drag?.[0])drag=null};
+cockpit.onlostpointercapture=e=>{
+ if(e.pointerId!==drag?.[0])return;
+ drag=null;
+ if(paused && hangar.hidden)refreshFlight();
+};
 
 // Inspect the same buffers in isolation. No city pass or ticking clock while
 // the hangar is open, and no change to the pilot's view or pause state.

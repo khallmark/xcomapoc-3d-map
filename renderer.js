@@ -76,7 +76,7 @@ void main(){
  float id=mod(rect.w,1024.);
  tile=vec4(rect.z,id,float(dir),dir==4&&id>=941.&&id<=946.?2.:1.);
 }`;
-const fs=`#version 300 es
+const fs=moving=>`#version 300 es
 precision highp float;
 precision highp int;
 ${sunlight}
@@ -89,6 +89,7 @@ in vec2 uv;
 flat in vec4 tile;
 uniform int style;
 uniform bool upscale,unpainted;
+const bool inMotion=${moving};
 uniform sampler2D atlas,shadows;
 ${window.relief}
 uniform highp sampler3D voxels;
@@ -97,7 +98,7 @@ uniform float night;
 uniform float wet;
 uniform highp sampler3D bounce;
 uniform vec2 beacon;
-uniform int passView;
+${moving?'const int passView=0;':'uniform int passView;'}
 layout(location=0) out vec4 color;
 layout(location=1) out vec4 surfaceInfo;
 vec2 lookup(float id){return vec2(mod(id,32.)*80.,floor(id/32.)*64.)+8.+clamp(uv,vec2(0.),vec2(64.,48.));}
@@ -135,7 +136,7 @@ vec4 surfaceSample(vec2 coord,vec2 size){
  // Curved glass blends along the palette row, never into neighboring sprites.
  if(coord.y>size.y-1.)return textureLod(atlas,coord/size,0.);
  vec2 dx=dFdx(coord),dy=dFdy(coord);
- if(!upscale)return textureGrad(atlas,coord/size,dx/size,dy/size);
+ if(!upscale || inMotion)return textureGrad(atlas,coord/size,dx/size,dy/size);
  float footprint=sqrt(max(dot(dx,dx),dot(dy,dy)));
  // Fade into the existing mip chain before a screen pixel covers a whole texel.
  if(footprint<=.4)return vec4(reconstruct(coord),texelFetch(atlas,ivec2(coord),0).a);
@@ -171,27 +172,30 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  vec4 m=texture(materials,coord/size);
  bool flatColor=tile.z==1. || coord.y>size.y-1.;
  vec3 albedo=flatColor?paint:paint*m.b*1.992;
- vec3 N=mappedNormal(n,world,coord,flatColor?vec2(0.):(m.rg-.502)*1.5);
+ vec3 N=inMotion?n:mappedNormal(n,world,coord,flatColor?vec2(0.):(m.rg-.502)*1.5);
  if(passView==1)return albedo;
  if(passView==2)return N*.5+.5;
  if(passView==5)return paint;
  vec3 q=(world+9.*n+vec3(0,0,3))/vec3(3200,3200,192);
- float nearShade=texture(voxels,q).r;
- float overhead=textureLod(voxels,q+vec3(0,0,.075),1.).r;
- float ao=clamp(1.-.38*nearShade-.58*overhead,.38,1.);
+ float ao=.85;
+ if(!inMotion){
+  float nearShade=texture(voxels,q).r;
+  float overhead=textureLod(voxels,q+vec3(0,0,.075),1.).r;
+  ao=clamp(1.-.38*nearShade-.58*overhead,.38,1.);
+ }
  if(passView==3)return vec3(ao);
  vec3 eye=flight?normalize(center-world):normalize(vec3(angle.xy*angle.w,angle.z));
  vec3 indirect=texture(bounce,q).rgb;
  if(passView==6)return indirect;
  vec3 sun=normalize(toSun);
  vec3 p=lightSpace(vec3(world.xy,receiver));
- float visibility=${window.touchGPU?'texture(sunDepth,p)':`.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
+ float visibility=${moving || window.touchGPU?'texture(sunDepth,p)':`.25*(textureOffset(sunDepth,p,ivec2(-1,0))+textureOffset(sunDepth,p,ivec2(1,0))+
                        textureOffset(sunDepth,p,ivec2(0,-1))+textureOffset(sunDepth,p,ivec2(0,1)))`};
  float glass=smoothstep(.14,.43,paint.b-paint.r)*smoothstep(.26,.64,paint.b);
  float leaf=smoothstep(.015,.12,paint.g-max(paint.r,paint.b));
  float road=step(.96,n.z)*(1.-smoothstep(20.,25.,world.z))*(1.-leaf);
  float metal=max(smoothstep(.45,.85,min(paint.r,paint.b)),smoothstep(.24,.52,paint.r-paint.b))*(1.-road);
- float puddles=wet*road*(.81+.12*sin(world.x*.72+sin(world.y*.6))+.07*sin(world.y*2.7));
+ float puddles=wet*road*(inMotion?.81:.81+.12*sin(world.x*.72+sin(world.y*.6))+.07*sin(world.y*2.7));
  albedo*=1.-.21*puddles;
  N=normalize(mix(N,n,.68*puddles));
  if(passView==7)return vec3(metal+road*.6,leaf,glass+road*.6);
@@ -201,7 +205,7 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  vec3 sky=mix(vec3(.57,.63,.73),vec3(.36,.41,.59),evening)+.09*N.z;
  vec3 key=mix(vec3(.54,.45,.32),vec3(1.18,.62,.23),evening);
  vec3 halfWay=normalize(eye+sun);
- float shine=pow(max(0.,dot(N,halfWay)),mix(10.,56.,gloss));
+ float shine=inMotion?0.:pow(max(0.,dot(N,halfWay)),mix(10.,56.,gloss));
  vec3 day=albedo*sky*ao+key*visibility*(albedo*max(0.,dot(N,sun))+shine*(.06+.55*gloss));
  vec3 moon=albedo*(vec3(.16,.225,.39)*ao+vec3(.16,.21,.32)*visibility*max(0.,dot(N,sun)));
  float fresnel=pow(1.-clamp(dot(eye,N),0.,1.),3.);
@@ -236,7 +240,7 @@ vec3 relight(vec3 paint,vec3 n,vec2 coord,vec2 size,float receiver){
  float fog=1.-exp(-max(0.,distanceToEye-75.)*(flight?.00166:.00021)*(1.+wet*1.45));
  rgb=mix(rgb,mix(vec3(.67,.78,.86),vec3(.105,.17,.29),night),fog);
  // Integrate the last stretch of the viewing ray up to the visible surface.
- if(night>0. && world.z<20.){
+ if(!inMotion && night>0. && world.z<20.){
   float scatter=0.;
   const int samples=${window.touchGPU?5:12};
   float stride=min(32.,distanceToEye)/float(samples);
@@ -309,9 +313,9 @@ void main(){
  vec3 rgb;
  if(traffic){
   rgb=vec3(tile.x,uv);
- }else if(unpainted){
+ }else if(!inMotion && unpainted){
   rgb=vec3(.78,.87,.96)*(.7+.32*dot(normal,normalize(vec3(-.7,.45,1.))));
- }else if(style==0){
+ }else if(inMotion || style==0){
   vec2 size=vec2(textureSize(atlas,0));
   vec2 coord=tile.y==-2.?uv:lookup(tile.y);
   vec4 sampleColor=surfaceSample(coord,size);
@@ -322,7 +326,7 @@ void main(){
   // Paved lots receive shadows at the sidewalk height in both lighting modes.
   bool paving=tile.w==2.;
   float receiver=world.z+(paving?2.:0.);
-  if(evening>=0.)rgb=relight(sampleColor.rgb,normal,coord,size,receiver);
+  if(inMotion || evening>=0.)rgb=relight(sampleColor.rgb,normal,coord,size,receiver);
   else if(lighting)rgb=lightSurface(sampleColor.rgb,normal,receiver);
   else{
    float brightness=tile.y==-2.?tile.x:paving?1.:.56+.46*light;
@@ -391,7 +395,11 @@ function link(vertex,fragment){
  gl.linkProgram(result);if(!gl.getProgramParameter(result,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(result));
  return result;
 }
-const program=link(vs,fs),movingProgram=link(vs,movingFS);
+const program=link(vs,fs(false)),travelProgram=link(vs,fs(true)),movingProgram=link(vs,movingFS);
+gl.useProgram(travelProgram);
+for(const [name,unit] of Object.entries({sunDepth:2,materials:5,voxels:6,street:7,bounce:9}))
+ gl.uniform1i(gl.getUniformLocation(travelProgram,name),unit);
+gl.uniform2f(gl.getUniformLocation(travelProgram,'beacon'),views[1][0],views[1][1]);
 gl.useProgram(movingProgram);
 gl.uniform1i(gl.getUniformLocation(movingProgram,'sunDepth'),2);
 gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
@@ -436,7 +444,7 @@ if(sharedShapes){
  window.uploadRows(gl,2048,rows,gl.RGBA,gl.FLOAT,data);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
- for(const p of [movingProgram,program]){
+ for(const p of [movingProgram,travelProgram,program]){
   gl.useProgram(p);
   gl.uniform1i(gl.getUniformLocation(p,'models'),4);
   gl.uniform1i(gl.getUniformLocation(p,'sharedShapes'),1);
@@ -502,10 +510,13 @@ function createSun(){
  last=hour;
  box={left:Math.min(...xs)-100,right:Math.max(...xs)+100,top:Math.min(...ys)-100,bottom:Math.max(...ys)+100};
  const t=hour===null?0:hour>19?1-(hour-19)*.43:clamp((hour-12)/5,-1,1);
- gl.uniform1f(uniform('night'),hour===null?0:clamp((hour-17)/2,0,1));
  const sun=hour===null?[-1,.5,1]:[2.1*t,.37-.9*t*t,1];
- gl.uniform3fv(uniform('toSun'),sun);
- gl.uniform1f(uniform('evening'),hour===null?-1:t*t);
+ for(const p of [travelProgram,program]){
+  gl.useProgram(p);
+  gl.uniform1f(gl.getUniformLocation(p,'night'),hour===null?0:clamp((hour-17)/2,0,1));
+  gl.uniform3fv(gl.getUniformLocation(p,'toSun'),sun);
+  gl.uniform1f(gl.getUniformLocation(p,'evening'),hour===null?-1:t*t);
+ }
  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,null);
  gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
  gl.viewport(0,0,size,size);gl.clear(gl.DEPTH_BUFFER_BIT);

@@ -36,7 +36,7 @@ uniform vec2 scale;
 uniform vec4 basis;
 uniform vec3 camera,impact;
 uniform float flash,waterTime,night;
-uniform bool flight,debugHits;
+uniform bool flight,debugHits,inMotion;
 in vec2 st;
 out vec4 color;
 float depth(vec2 uv){
@@ -123,15 +123,16 @@ void main(){
  color=debugHits?vec4(0.,0.,0.,1.):illuminate(base,m,world);
  if(base.a==0.)return;
  vec3 n=normalize(2.*m.rgb-1.);
- if(waterTime>=0. && !debugHits)water(world,road,n,color.rgb);
+ if(waterTime>=0. && !debugHits && !inMotion)water(world,road,n,color.rgb);
  if(m.a<.08)return;
+ if(inMotion && (!road || (flight && d>180.)))return;
  vec2 xy=(2.*st-1.)/scale;
  vec3 pos=vec3(xy*(flight?d:1.),d);
  float forward=dot(n.xy,basis.xy);
  vec3 viewNormal=normalize(vec3(dot(n.xy,vec2(basis.y,-basis.x)),n.z*basis.w-forward*basis.z,-forward*basis.w-n.z*basis.z));
  vec3 dir=reflect(flight?normalize(pos):vec3(0.,0.,1.),viewNormal);
  float previous=0.,last=0.;
- const int steps=${window.touchGPU?11:22};
+ int steps=inMotion?5:${window.touchGPU?11:22};
  for(int i=1;i<=steps;i++){
   float stepIndex=float(i)*22./float(steps);
   float t=stepIndex*(.74+.17*stepIndex);
@@ -174,7 +175,7 @@ function beginReflections(w,h){
  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Reflection buffer unavailable');
  gl.activeTexture(gl.TEXTURE0);targetW=w;targetH=h;
 }
-function reflectScene(){
+function reflectScene(moving=false){
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  gl.useProgram(mirrors);
  const loc=name=>gl.getUniformLocation(mirrors,name);
@@ -182,6 +183,7 @@ function reflectScene(){
  if(flying && waterTime>=0.)clouds??=cloudTile();
  gl.uniform1i(loc('cloudMap'),13);gl.uniform1f(loc('night'),clamp((sunHour-16)/3,0,1));
  gl.uniform1i(loc('flight'),flying);gl.uniform1i(loc('debugHits'),lightingPass===8);
+ gl.uniform1i(loc('inMotion'),moving && !lightingPass);
  gl.uniform3f(loc('camera'),X,Y,Z);
  gl.uniform3fv(loc('impact'),impact??[0,0,-10000]);
  gl.uniform1f(loc('flash'),flash);gl.uniform1f(loc('waterTime'),waterTime);
@@ -196,5 +198,5 @@ function reflectScene(){
   }
  }
  gl.enable(gl.CULL_FACE);gl.enable(gl.DEPTH_TEST);gl.useProgram(program);
- if(sunHour>17 && !lightingPass)bloom(Math.min(1,(sunHour-17)/2)*(1.-flash*.72));
+ if(!moving && sunHour>17 && !lightingPass)bloom(Math.min(1,(sunHour-17)/2)*(1.-flash*.72));
 }
