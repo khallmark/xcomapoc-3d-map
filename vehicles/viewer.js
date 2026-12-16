@@ -95,16 +95,35 @@ function itemRect(slot, item) {
 }
 
 function placeModel(v, slot, item, map, box) {
-  const [x, y, w, h] = itemRect(slot, item);
-  const [lx, ly] = map.at(16 * (x + w / 2), 16 * (y + h / 2));
+  const [rx, ry, w, h] = itemRect(slot, item);
+  const [lx, ly] = map.at(16 * (rx + w / 2), 16 * (ry + h / 2));
   const model = item ? itemModel(item, map.cell) : emptyModel(slot, map.cell);
   const s = surface(lx, ly, box), mid = (box.min.z + box.max.z) / 2;
-  let z, inside = s.top !== undefined;
-  const ground = v.kind === "ground";
-  if (slot.type === "weapon") z = ground ? (s.top ?? box.max.z) + map.cell * 0.2 : inside ? (s.top + s.bottom) / 2 - map.cell * 0.15 : mid;
-  else if (slot.type === "engine") z = inside ? (s.top + 2 * s.bottom) / 3 : mid;
-  else z = (s.top ?? box.max.z) + 0.05;
-  model.position.set(lx, ly, z);
+  const inside = s.top !== undefined, iw = w * map.cell, il = h * map.cell;
+  const z = inside ? (s.top + s.bottom) / 2 : mid;
+  // First hull hit along a horizontal ray from outside toward the slot.
+  const cast = (from, dir) => {
+    ray.set(from, dir);
+    return ray.intersectObject(hull)[0]?.point;
+  };
+  let x = lx, y = ly, top = z;
+  const halfWidth = (box.max.x - box.min.x) / 2, side = Math.sign(lx) || 1;
+  if (slot.type === "general" || (slot.type === "weapon" && (v.kind === "ground" || Math.abs(lx) < halfWidth * 0.25))) {
+    // Turrets and modules sit on the deck. Modules are flat plates.
+    top = (s.top ?? box.max.z) + (slot.type === "general" ? 0.05 : iw * 0.15);
+  } else if (slot.type === "weapon") {
+    // Wing and flank weapons hang on the outer skin at the slot's station.
+    const hit = cast(new T.Vector3(side * (halfWidth * 4 + 50), ly, z), new T.Vector3(-side, 0, 0));
+    if (hit && side * hit.x > side * lx - iw) x = hit.x + side * iw * 0.35;
+  } else if (ly > (box.min.y + box.max.y) / 2) {
+    // A forward engine bay (Phoenix, Stormdog) shows as an intake on the deck.
+    top = (s.top ?? box.max.z) - il * 0.1;
+  } else {
+    // Engines fill the tail: push the nozzle just behind the aft skin.
+    const hit = cast(new T.Vector3(lx, box.min.y - 50, z), new T.Vector3(0, 1, 0));
+    if (hit) y = Math.min(ly, hit.y + il * 0.3);
+  }
+  model.position.set(x, y, top);
   model.userData = { slot, inside };
   return model;
 }
@@ -287,9 +306,12 @@ function references() {
   else if (tab === "equip") ref.innerHTML = `<img class="plate" src="${data(v.equip)}" alt="Equip Craft blueprint">`;
   else {
     const k = Math.max(0, facing);
-    ref.innerHTML = `<div class="pair"><figure><img src="${data(v.sprites[k % v.sprites.length])}" alt=""><figcaption>Original sprite</figcaption></figure>
-      <figure><canvas id="match" width="160" height="128"></canvas><figcaption>3D, same projection</figcaption></figure></div>`;
-    matchFrame(k);
+    const file = v.sprites[v.kind === "ufo" ? 0 : k];
+    ref.innerHTML = `<div class="pair"><figure><canvas id="sprite"></canvas><figcaption>Original sprite</figcaption></figure>
+      <figure><canvas id="match"></canvas><figcaption>3D, same projection</figcaption></figure></div>`;
+    const im = image(file);
+    const show = () => { if (document.getElementById("sprite")) matchFrame(k, im); };
+    if (im.complete) show(); else im.addEventListener("load", show, { once: true });
   }
   const h = v.hull;
   $("#evidence").innerHTML = `<b>From the references:</b> silhouette in all ${v.kind === "ufo" ? "spinning" : "8"} sprite facings
@@ -339,33 +361,33 @@ function render() {
   }
 }
 // The comparison frame is a separate render at the sprite's own pixel scale.
-function matchFrame(k) {
-  const target = document.getElementById("match");
-  if (!target || !hull) return;
+// Both frames use the sprite's own pixel grid, magnified the same amount.
+function matchFrame(k, sprite) {
+  if (!hull) return;
+  const W = sprite.naturalWidth + 16, H = sprite.naturalHeight + 16, zoomPx = Math.floor(Math.min(156 / W, 136 / H)) || 1;
   const keep = facing;
-  facing = k;
   stand.rotation.z = -k * Math.PI / 4;
   stand.updateMatrixWorld(true);
   const c = new T.Box3().setFromObject(stand).getCenter(new T.Vector3());
-  const rt = new T.WebGLRenderTarget(80, 64, { colorSpace: T.SRGBColorSpace });
-  classicCam.projectionMatrix.copy(classicMatrix(vehicle.hull.zScale, 1, 80, 64, c));
+  const rt = new T.WebGLRenderTarget(W, H, { colorSpace: T.SRGBColorSpace });
+  classicCam.projectionMatrix.copy(classicMatrix(vehicle.hull.zScale, 1, W, H, c));
   classicCam.projectionMatrixInverse.copy(classicCam.projectionMatrix).invert();
   renderer.setRenderTarget(rt);
   renderer.setClearColor(0x000000, 0);
   renderer.clear();
   renderer.render(scene, classicCam);
-  const px = new Uint8Array(80 * 64 * 4);
-  renderer.readRenderTargetPixels(rt, 0, 0, 80, 64, px);
+  const px = new Uint8Array(W * H * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
   renderer.setRenderTarget(null);
   rt.dispose();
-  const img = new ImageData(80, 64);
-  for (let y = 0; y < 64; y++) img.data.set(px.subarray((63 - y) * 320, (64 - y) * 320), y * 320);
-  const tmp = new OffscreenCanvas(80, 64);
-  tmp.getContext("2d").putImageData(img, 0, 0);
-  const g = target.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.clearRect(0, 0, 160, 128);
-  g.drawImage(tmp, 0, 0, 160, 128);
+  const img = new ImageData(W, H);
+  for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+  for (const [id, draw] of [["match", (g) => g.putImageData(img, 0, 0)], ["sprite", (g) => g.drawImage(sprite, 8, 8)]]) {
+    const el = document.getElementById(id);
+    el.width = W; el.height = H;
+    el.style.width = W * zoomPx + "px"; el.style.height = H * zoomPx + "px";
+    draw(el.getContext("2d"));
+  }
   facing = keep;
   render();
 }

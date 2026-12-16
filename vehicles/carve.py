@@ -72,7 +72,7 @@ def carve(views, zs, anchors, plan=None, radius=60, height=40):
     g = np.arange(-radius, radius, STEP)
     h = np.arange(-height, height, STEP)
     X, Y, Z = np.meshgrid(g, g, h, indexing="ij")
-    pts = np.stack([X, Y, Z], -1)
+    pts = np.stack([X, Y, Z], -1).astype(np.float32)
     solid = np.ones(X.shape, bool)
     for k, rgba in enumerate(views):
         u, v, _ = project(pts, k, zs)
@@ -182,6 +182,10 @@ def paint(verts, normals, views, zs, anchors, solid, grid):
 
 
 def build(entry, root):
+    global STEP
+    # Keep the grid near 200 voxels across so the large UFOs fit in memory.
+    STEP = .5
+    STEP = max(.5, max(max(v.shape[:2]) for v in masks(entry, root)) * 1.5 / 200)
     views, (score, zs, anchors, radius) = fit(entry, root)
     plan = None
     if entry.get("equip"):
@@ -196,7 +200,7 @@ def build(entry, root):
             rows = np.argwhere(mask.any(1))[:, 0]
             xs = np.argwhere(top.any(1))[:, 0]
             ys = np.argwhere(top.any(0))[:, 0]
-            guess = min((xs.ptp() + 1) * STEP / (cols.ptp() + 1), (ys.ptp() + 1) * STEP / (rows.ptp() + 1))
+            guess = min((np.ptp(xs) + 1) * STEP / (np.ptp(cols) + 1), (np.ptp(ys) + 1) * STEP / (np.ptp(rows) + 1))
             cx = (cols.min() + cols.max()) / 2
             X, Y = np.meshgrid(g, g, indexing="ij")
             best_plan = None

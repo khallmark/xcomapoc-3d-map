@@ -10,7 +10,7 @@ nav a { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-r
 nav a img { width: 28px; height: 24px; object-fit: contain; image-rendering: pixelated; }
 nav a i { color: var(--accent); font-style: normal; margin-left: auto; }
 nav a[aria-current="true"] { background: #1d3550; }
-main { position: relative; display: grid; grid-template-rows: auto 1fr auto auto; min-width: 0; }
+main { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; height: 100vh; }
 header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 #badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
 #badge.equip { background: #164a2e; color: #8df0b0; }
@@ -36,5 +36,5 @@ select { width: 100%; background: #0d1a27; color: var(--ink); border: 1px solid 
 .plate { width: 100%; border-radius: 6px; }
 .pair { display: flex; gap: 8px; }
 .pair figure { margin: 0; flex: 1; text-align: center; }
-.pair img, .pair canvas { width: 160px; height: 128px; object-fit: contain; image-rendering: pixelated; background: #1c3048; border-radius: 6px; }
+.pair canvas { max-width: 100%; image-rendering: pixelated; background: #1c3048; border-radius: 6px; }
 figcaption, #evidence { color: var(--dim); font-size: 12px; }
