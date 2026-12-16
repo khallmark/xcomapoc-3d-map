@@ -41,6 +41,8 @@ function draw(moving=false){
 }
 function drawCity(w,h,width,height,fast){
  if(city.width!==width||city.height!==height){city.width=width;city.height=height}
+ // Damage can re-bake the sun, which binds its own framebuffer and viewport.
+ if(battleOn&&!style)stageCity();
  gl.viewport(0,0,width,height); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const a=Math.cos(angle),b=Math.sin(angle),t=Math.sin(tilt),c=flying?Math.cos(tilt):vertical(tilt);
  const focal=Math.min(.82*w,Math.max(Math.min(.58*w,1.04*h),.86*h));
@@ -88,6 +90,7 @@ function drawCity(w,h,width,height,fast){
   finish();
   if(flying)drawPatrol(focal);
   gl.bindVertexArray(null);gl.enable(gl.CULL_FACE);gl.uniform1i(uniform('detail'),0);
+  if(battleOn)drawBattle(a,b,t,c,w,h,width,height);
  }
  if(fast){activeProgram=program;gl.useProgram(program)}
 }
@@ -207,6 +210,7 @@ $('left').onclick=()=>orbit(-30,0);$('right').onclick=()=>orbit(30,0);
 $('plus').onclick=()=>zoom(1.45);$('minus').onclick=()=>zoom(1/1.45);
 window.onkeydown=e=>{
  if(flying)return flightKey(e);
+ if(battleOn&&e.target.tagName!=='SELECT'&&e.target.type!=='range'&&battleKey(e))return;
  if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return;
  if(e.key.toLowerCase()==='f'&&!e.repeat)modes[modes[0].getAttribute('aria-pressed')==='true'?1:0].click();
  const act={arrowup:()=>pan(0,45),arrowdown:()=>pan(0,-45),arrowleft:()=>pan(45,0),arrowright:()=>pan(-45,0),
@@ -247,5 +251,10 @@ if (!$('ground').hidden) {
  };
 }
 const requested=url.searchParams.get('mode');
-if(initial==='fly')$('fly').click();
+// ?battle=seed&t=seconds&cam=wide|close|crash|free opens a reproducible frame.
+const fight=url.searchParams.get('battle');
+if(initial==='battle'||fight!==null){
+ const at=url.searchParams.get('t');
+ openBattle(Math.max(1,parseInt(fight)||1),+at||0,url.searchParams.get('cam')||'wide',at===null);
+}else if(initial==='fly')$('fly').click();
 else if(requested==='sprites'||requested==='compare')$(requested)?.click();
