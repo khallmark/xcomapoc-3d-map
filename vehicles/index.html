@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X-COM: Apocalypse | Vehicles and loadouts</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav id="roster" aria-label="Vehicle roster"></nav>
+  <main>
+    <header>
+      <h1 id="name">Vehicles</h1>
+      <span id="badge"></span>
+      <div class="views">
+        <button id="inferred" aria-pressed="false" title="Highlight surfaces no reference shows (I)">Inferred</button>
+        <button id="clay" aria-pressed="false" title="Show the geometry without paint (C)">Clay</button>
+        <button id="reset" title="Reset the camera (R)">Reset</button>
+      </div>
+    </header>
+    <canvas id="stage"></canvas>
+    <div id="facings" aria-label="Original city sprite facings"></div>
+    <output id="status"></output>
+  </main>
+  <aside>
+    <section>
+      <h2>Equipment</h2>
+      <p id="mode"></p>
+      <div id="doll"></div>
+      <ul id="slots"></ul>
+    </section>
+    <section>
+      <h2>References</h2>
+      <div class="tabs" role="tablist">
+        <button data-ref="compare" aria-selected="true">Sprite vs 3D</button>
+        <button data-ref="plate">UFOpaedia</button>
+        <button data-ref="equip">Equip Craft</button>
+      </div>
+      <div id="reference"></div>
+      <p id="evidence"></p>
+    </section>
+  </aside>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>
