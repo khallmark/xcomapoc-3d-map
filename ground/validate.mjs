@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {prepare, scene} from './model.js';
+import {liftSpans} from './renderer.js';
 
 const root = new URL('../build/ground-explorer/', import.meta.url);
 const {sets, palette} = JSON.parse(readFileSync(new URL('catalog.json', root)));
@@ -191,7 +192,7 @@ for (const {id, count} of sets) {
         assert.deepEqual(edge(b,0),join,`06F${a}: open bench seam`);
     }
     parts += Object.values(pack.parts).filter(([,index]) => index>=pack.shapes.length).length;
-    for (const {start,count,texture,field} of models) {
+    for (const {start,count,texture,field,effect} of models) {
         const {width,height,sprite}=texture ?? {width:49,height:65};
         assert.equal(count % (texture ? 3 : 6),0);
         if (texture) {
@@ -202,7 +203,11 @@ for (const {id, count} of sets) {
             const [x,y,z,nx,ny,nz,u,v] = vertices.subarray(i,i+8);
             // Wall slots on the positive edges of a landing slope into
             // the preceding cell, ending on the circular rim at z=3.6.
-            if (field && u===-251 && (x<0 || y<0)) {
+            if (effect==='shaft') {
+                assert(z===0 || z===20);
+                assert(Math.abs(Math.hypot(x-24,y-24)-24)<1e-5);
+                assert((x-24)*nx+(y-24)*ny>0 && nz===0 && u===-251);
+            } else if (field && u===-251 && (x<0 || y<0)) {
                 assert(z===20 || Math.abs(z-3.6)<1e-5);
                 assert(Math.min(x,y)>= (z===20 ? -7.03 : -10.22));
                 if (z!==20) assert(Math.min(x,y)<=-4.5);
@@ -226,6 +231,31 @@ for (const {id, count} of sets) {
         assert(map.batches.some(b => b.count > 0), `${id} ${key} has no geometry`);
         assert.equal(map.instances.length, pack.sectors[key].records.length * 4);
         const lifts=map.batches.filter(b=>b.effect==='lift');
+        const spans=liftSpans(map);
+        const sections=map.batches.filter(b=>b.effect==='shaft').reduce((n,b)=>n+b.copies,0);
+        assert.equal(spans.reduce((n,s)=>n+(s.top-s.z-1)*s.copies,0),sections,`${id} ${key} disconnected beam`);
+        if (id==='18HYDRO' && key==='01') assert.deepEqual(spans.map(s=>[s.z,s.top]),[[0,10]]);
+        if (id==='02POLICE' && key==='13') assert.deepEqual(spans.map(s=>s.top),[2],'beam through roof');
+        if (id==='01SENATE' && key==='13') assert(spans.some(s=>s.top===5),'missing wall-only floor');
+        if (id==='20WATER' && key==='08') {
+            assert.deepEqual(spans.map(s=>s.top),[9],'empty eighth floor interrupted the shaft');
+            const [w,h]=map.size;
+            const gap=7*w*h+9*w+9;
+            const {records}=pack.sectors[key];
+            const roof=records.find(r=>(r>>>10)===gap+2*w*h && (r&1023)<256);
+            assert(roof);
+            const blocked={...pack,sectors:{[key]:{size:map.size,records:[...records,roof-2*w*h*1024]}}};
+            assert.deepEqual(liftSpans(scene(blocked,key)).map(s=>s.top),[7],'bridged a solid floor');
+        }
+        if (id==='27CONSTR' && key==='05') {
+            // Two stacked fans share a column, unlike the adjacent full-height shafts.
+            const at=[];
+            for (const {z,top,offset,copies} of spans) for (let n=0;n<copies;n++) {
+                const j=offset/2+n*4;
+                if (map.instances[j]===23 && map.instances[j+1]===18) at.push([z,top]);
+            }
+            assert.deepEqual(at,[[0,2],[2,6]]);
+        }
         for (const {copies,offset} of lifts) {
             const floor=new Set(Array.from(pack.sectors[key].records).filter(r=>(r&1023)<256)
                 .map(r=>`${r>>>10}:${pack.parts[r&1023][3]}`));
@@ -273,6 +303,14 @@ for (const {id, count} of sets) {
             assert.equal(foot.size,48,'open lift perimeter');
             assert.deepEqual(mouth,foot);
             assert.deepEqual(cap,mouth);
+            for (const {start,count,effect} of map.batches) if (effect==='shaft') {
+                const rings=[new Set(),new Set()];
+                for (let i=start*8;i<(start+count)*8;i+=8) {
+                    const a=Math.atan2(vertices[i+1]-24,vertices[i]-24);
+                    rings[vertices[i+2]/20].add((Math.round(a*24/Math.PI)+48)%48);
+                }
+                assert.deepEqual(rings,[mouth,mouth]);
+            }
         }
         if (id==='25FLYER') {
             // Both disassembled flyers in 10 keep their own local paint
@@ -303,6 +341,7 @@ for (const {id, count} of sets) {
         }
         total += map.instances.length / 4;
         for (const b of map.batches) {
+            if (b.effect==='joined') continue;
             if (!b.count) decals += b.copies;
             else if (b.start>=models[0].start) detailed += b.copies;
         }

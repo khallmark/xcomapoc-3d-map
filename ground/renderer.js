@@ -111,62 +111,93 @@ void main() {
     }
 }`;
 
-// Per landing: two rising waves, twelve shafts, 72 sparks and, with walls
-// visible, the two circular rims and the silhouette of the cone.
+// The travel clock and radius follow the whole shaft. A cutaway moves
+// the clipping planes and the two rims, never the rings or particles.
 const fluxVertex = `#version 300 es
 ${projection}
 uniform float phase;
+uniform vec3 beam;
+uniform vec2 floors;
+uniform bool walls;
 out vec2 q;
 flat out int kind;
 flat out float strength;
+float radius(float z) {
+    return mix(19.5,24.,clamp((z-3.6)/16.4,0.,1.));
+}
 void main() {
     int i=gl_VertexID/6;
     int corner=int[6](0,1,2,2,1,3)[gl_VertexID%6];
     q=vec2(corner&1,corner>>1)*2.-1.;
     vec3 p=cell.xyz*vec3(24.,24.,20.)+vec3(24.,24.,0.);
-    const vec2 foot=vec2(19.5,3.6), mouth=vec2(24.,20.);
-    if (i<2 || i==86 || i==87) {
-        kind=i<2 ? 0 : 4;
-        float t=i<2 ? fract(phase+.5*float(i)) : float(i-86);
-        strength=i<2 ? sin(3.141593*t) : mix(.63,.95,t);
-        vec2 ring=mix(foot,mouth,t);
-        // Leave room for the halo beyond the crest at length(q)==.86.
-        p+=vec3(q*ring.x/.86,ring.y);
-    } else if (i>=88) {
-        // The silhouette follows the two generators tangent to the view.
-        // Above the cone's slope the mouth surrounds the entire base.
+    float height=20.*beam.x;
+    float lo=max(3.6,(floors.x-cell.z)*20.);
+    float hi=min(height,(floors.y+1.-cell.z)*20.);
+    // Looking down the shaft stacks many additive lights on the fan.
+    float exposure=1./(1.+.55*smoothstep(.74,1.,angle.z)*(hi-lo)/20.);
+    vec2 right=vec2(angle.y,-angle.x);
+    gl_Position=vec4(2.,2.,2.,1.);
+    if (i>=12 && i<18 && !walls) return;
+    if (i<12) {
+        kind=1;
+        float a=float(i)*.52359878;
+        strength=.72+.28*cos(2.*a-6.283185*phase);
+        float z=mix(lo,hi,q.y*.5+.5);
+        q.y=(z-3.6)/16.4;
+        p+=vec3(17.3*vec2(cos(a),sin(a))+right*q.x*3.5,z);
+    } else if (i<14) {
+        kind=4;
+        float z=i==12 ? lo : hi;
+        strength=i==12 ? .63 : .95;
+        p+=vec3(q*radius(z)/.86,z);
+    } else if (i<18) {
+        // Tangents to each side of the flare, then the vertical tube.
         kind=3;
+        float z0=i<16 ? lo : max(lo,20.);
+        float z1=i<16 ? min(hi,20.) : hi;
+        if (z0>=z1) return;
+        vec2 foot=vec2(radius(z0),z0), mouth=vec2(radius(z1),z1);
         vec2 slope=mouth-foot;
         float front=min(1.,slope.x*angle.z/(1.633*slope.y*max(.001,angle.w)));
         float side=sqrt(1.-front*front);
-        vec2 axis=angle.xy*front+vec2(angle.y,-angle.x)*(i==88 ? side : -side);
+        vec2 axis=angle.xy*front+right*((i&1)==0 ? side : -side);
         vec4 start=project(p+vec3(foot.x*axis,foot.y));
         vec4 end=project(p+vec3(mouth.x*axis,mouth.y));
         vec2 line=(end.xy-start.xy)/scale;
         float len=length(line);
         strength=.94*smoothstep(0.,.5,side);
-        gl_Position=mix(start,end,q.y*.5+.5);
+        float t=q.y*.5+.5;
+        gl_Position=mix(start,end,t);
+        q.y=mix(z0,z1,t)/20.;
         gl_Position.xy+=scale*vec2(-line.y,line.x)/max(.01,len)*q.x*2.4;
         return;
+    } else if (i==18) {
+        // Join the cone and cylinder tangents around the shoulder. Their
+        // contact points separate as the camera tilts toward overhead.
+        if (!walls || lo>=20. || hi<=20.) return;
+        kind=4;
+        strength=.64*angle.z;
+        p+=vec3(q*24./.86,20.);
+    } else if (i<19+int(beam.y)) {
+        kind=0;
+        float t=fract(beam.z+float(i-19)/beam.y);
+        float z=mix(3.6,height,t);
+        if (z<lo || z>=hi) return;
+        strength=exposure*smoothstep(0.,8.,min(z-3.6,height-z));
+        p+=vec3(q*radius(z)/.86,z);
     } else {
-        float id=float(i-2);
-        float a=id*.52359878;
-        vec2 right=vec2(angle.y,-angle.x);
-        if (i<14) {
-            kind=1;
-            strength=.72+.28*cos(2.*a-6.283185*phase);
-            p+=vec3(17.3*vec2(cos(a),sin(a))+right*q.x*3.5,11.8+8.2*q.y);
-        } else {
-            kind=2;
-            float seed=fract(id*.618034);
-            float t=fract(phase*(1.+mod(id,2.))+seed);
-            strength=sin(3.141593*t)*(.5+.5*seed);
-            a+=t*(.4+seed)+2.*seed;
-            float r=(4.+13.*fract(id*.7548777))*(1.+.12*t);
-            vec3 up=vec3(-angle.xy*angle.z,angle.w/1.633);
-            p+=vec3(r*vec2(cos(a),sin(a)),4.+15.2*t);
-            p+=(vec3(right,0.)*q.x+up*q.y*1.45)*(.72+.68*seed);
-        }
+        kind=2;
+        float id=float(i-19)-beam.y;
+        float seed=fract(id*.618034);
+        float t=fract(beam.z*(1.+mod(id,2.))+seed);
+        float z=mix(4.,height-.8,t*(.72+.28*t));
+        if (z<lo || z>=hi) return;
+        strength=exposure*smoothstep(0.,7.,min(z-lo,hi-z))*(.5+.5*seed);
+        float a=id*.52359878+z*(.024+.036*seed)+2.*seed;
+        float r=radius(z)*(.2+.68*fract(id*.7548777));
+        vec3 up=vec3(-angle.xy*angle.z,angle.w/1.633);
+        p+=vec3(r*vec2(cos(a),sin(a)),z);
+        p+=(vec3(right,0.)*q.x+up*q.y*1.45)*(.72+.68*seed);
     }
     gl_Position=project(p);
 }`;
@@ -192,12 +223,13 @@ void main() {
         else light+=.16*max(0.,1.-r);
         glow+=vec3(.33,.13,.12)*arc;
     } else if (kind==1) {
-        float t=q.y*.5+.5, d=abs(q.x);
-        light=(.22*exp(-5.*d*d)+.45*exp(-90.*d*d))*(1.-t);
-        glow=mix(vec3(1.,.46,.04),glow,smoothstep(.0,.18,t));
+        float d=abs(q.x);
+        float wave=.5+.5*cos(6.283185*(q.y*.82-2.*phase));
+        light=(.22*exp(-5.*d*d)+.45*exp(-90.*d*d))*(.16+.12*wave+.78*exp(-3.*q.y));
+        glow=mix(vec3(1.,.46,.04),glow,smoothstep(.0,.18,q.y));
     } else if (kind==3) {
-        float t=q.y*.5+.5, d=abs(q.x);
-        float pulse=pow(.5+.5*cos(6.283185*(t-2.*phase)),6.);
+        float d=abs(q.x);
+        float pulse=pow(.5+.5*cos(6.283185*(q.y-2.*phase)),6.);
         float width=max(.07,fwidth(q.x));
         float core=(1.-smoothstep(0.,width,d))*(.07/width);
         light=(.78*core+.34*exp(-7.*d)+.12*exp(-5.*d*d))*(.78+.52*pulse);
@@ -432,6 +464,32 @@ void main() {
     }
 }`;
 
+// A draw can contain fans with different ceilings. Keep adjacent fans
+// instanced only when their entire paths match, including in Solo mode.
+export function liftSpans({size,instances,batches}) {
+    const spans=[], columns=new Map();
+    for (const {z,copies,offset,effect} of batches) {
+        if (effect!=='lift' && effect!=='shaft') continue;
+        for (let n=0;n<copies;n++) {
+            const i=offset/2+4*n;
+            const key=instances[i]+instances[i+1]*size[0];
+            if (effect==='lift') {
+                const span={z,top:z+1,offset:2*i,copies:1};
+                spans.push(span);
+                columns.set(key,span);
+            } else if (columns.get(key)?.top===z) columns.get(key).top++;
+        }
+    }
+    const groups=[];
+    for (const span of spans) {
+        const last=groups.at(-1);
+        if (last && last.z===span.z && last.top===span.top && last.offset+last.copies*8===span.offset)
+            last.copies++;
+        else groups.push(span);
+    }
+    return groups;
+}
+
 export function renderer(canvas) {
     // Idle frames keep the opaque depth buffer. Only the glass and
     // emitted light change, and neither writes depth in shaded mode.
@@ -450,7 +508,7 @@ export function renderer(canvas) {
         gl.linkProgram(program);
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
         const uniforms = {program};
-        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal']) {
+        for (const name of ['angle','pan','scale','center','floors','walls','classic','decal','casting','sunDepth','mesh','glazing','liftColor','phase','metal','beam']) {
             uniforms[name] = gl.getUniformLocation(program, name);
         }
         return uniforms;
@@ -511,8 +569,8 @@ export function renderer(canvas) {
     function setMap(scene) {
         map = scene;
         solid = scene.batches.filter(b=>!b.glass);
-        glass = scene.batches.filter(b=>b.glass);
-        lifts = solid.filter(b=>b.effect==='lift');
+        glass = scene.batches.filter(b=>b.glass && b.effect!=='joined');
+        lifts = liftSpans(scene);
         savedView = null;
         shadowKey = null;
         if (map.classic) upload(sprites, map.classic);
@@ -523,15 +581,14 @@ export function renderer(canvas) {
         gl.uniform2f(pass.floors, solo ? level-1 : 0, level-1);
         gl.uniform1i(pass.walls, walls);
     }
-    function drawParts(pass, level, solo, batches=solid, walls=false) {
+    function drawParts(pass, level, solo, batches=solid) {
         for (const {z, count, start, offset, copies, effect} of batches) {
             if (z >= level || (solo && z !== level-1)) continue;
             gl.uniform1i(pass.decal, !count);
             gl.vertexAttribPointer(2, 4, gl.UNSIGNED_SHORT, false, 0, offset);
             const metal=effect==='bronze' ? 1 : effect==='gilt' ? 2 : 0;
             if (metal) gl.uniform1i(pass.metal,metal);
-            if (pass===flux) gl.drawArraysInstanced(gl.TRIANGLES,0,6*(2+12+72+(walls?4:0)),copies);
-            else if (count) gl.drawArraysInstanced(gl.TRIANGLES, start, count, copies);
+            if (count) gl.drawArraysInstanced(gl.TRIANGLES, start, count, copies);
             else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, copies);
             if (metal) gl.uniform1i(pass.metal,0);
         }
@@ -570,15 +627,17 @@ export function renderer(canvas) {
         // Stop scheduling frames when zoomed into a room away from the
         // lifts. A 2×2 landing fits within 54 projected units of its center.
         const cos=Math.cos(yaw), sin=Math.sin(yaw), tilt=Math.sin(pitch), rise=Math.cos(pitch);
-        function visible({z,offset,copies,effect}) {
-            if (z>=level || (solo && z!==level-1)) return false;
-            const center=effect==='lift' ? 1 : .5;
+        function visible({z,offset,copies,top,effect}) {
+            const bottom=solo ? level-1 : z, end=Math.min(level,top ?? z+1);
+            if (z>=level || bottom>=end) return false;
+            const center=top || effect==='shaft' ? 1 : .5;
             for (let i=offset/2;i<offset/2+4*copies;i+=4) {
                 const u=(map.instances[i]+center-map.size[0]/2)*24*Math.SQRT2;
                 const v=(map.instances[i+1]+center-map.size[1]/2)*24*Math.SQRT2;
                 const px=w/2+x+zoom*(u*sin-v*cos);
-                const py=y+zoom*((u*cos+v*sin)*tilt-(z+.5-map.size[2]/2)*20*2.30940108*rise);
-                if (px+54*zoom>=cut/ratio && px-54*zoom<w && Math.abs(py)<h/2+54*zoom) return true;
+                const py=y+zoom*((u*cos+v*sin)*tilt-(bottom+.5-map.size[2]/2)*20*2.30940108*rise);
+                const height=zoom*(end-bottom-1)*20*2.30940108*rise;
+                if (px+54*zoom>=cut/ratio && px-54*zoom<w && py>=-h/2-54*zoom && py-height<h/2+54*zoom) return true;
             }
             return false;
         }
@@ -656,7 +715,15 @@ export function renderer(canvas) {
                     cameraView(flux);
                     field(flux);
                     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-                    drawParts(flux,level,solo,lifts,walls);
+                    for (const span of lifts) {
+                        if (!visible(span)) continue;
+                        const {top,z,offset,copies}=span, height=top-z;
+                        const rings=height+1, sparks=48+24*height;
+                        const period=1000*Math.max(2,height);
+                        gl.uniform3f(flux.beam,height,rings,animate ? time%period/period : .28);
+                        gl.vertexAttribPointer(2,4,gl.UNSIGNED_SHORT,false,0,offset);
+                        gl.drawArraysInstanced(gl.TRIANGLES,0,6*(19+rings+sparks),copies);
+                    }
                     gl.useProgram(uniforms.program);
                 }
                 gl.depthMask(true);

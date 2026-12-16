@@ -1,6 +1,6 @@
 // Adapted from the city explorer's surface.js. A sector can contain four
 // overlapping parts per cell, each with its own 24 x 24 x 20 volume.
-import {detail, flyerPart, glazing, liftCollar, liftField, vertex} from './scenery.js';
+import {detail, flyerPart, glazing, liftCollar, liftField, liftTube, vertex} from './scenery.js';
 import {vehicles} from './vehicles.js';
 
 function bytes(encoded) {
@@ -153,6 +153,14 @@ export function prepare(pack, palette) {
         }
         part[1] = models.get(tag) ?? part[1];
     }
+    if (models.has('01G131')) {
+        const start=vertices.length/8;
+        liftTube(vertices);
+        pack.tube=pack.meshes.push({start,count:vertices.length/8-start,glass:true,field:true,effect:'shaft'})-1;
+        // GND keeps one instance per classic sprite, even when several
+        // field tiles share the same 3D surface.
+        pack.joined=pack.meshes.push({start,count:0,glass:true,effect:'joined'})-1;
+    }
     for (const sector of Object.values(pack.sectors)) {
         sector.records = new Uint32Array(bytes(sector.records).buffer);
     }
@@ -192,6 +200,40 @@ function looseParts(records,width,height) {
     return parts;
 }
 
+// Some shaft levels have a missing cap quarter, or just eight dotted
+// perimeter walls. A gap is safe to bridge only if the shaft is empty
+// and the field resumes directly above it (Water Purifier 08).
+function liftSections(fields, fans, occupied, width, height) {
+    const sections=new Map();
+    const stride=width*height;
+    for (const fan of fans) {
+        let gap=false;
+        for (let i=fan+stride;i<occupied.length && !fans.has(i);i+=stride) {
+            const cells=[i,i+1,i+width,i+width+1];
+            const caps=cells.map(n=>4*n+3).filter(k=>fields.has(k));
+            const walls=[];
+            for (const n of [0,1]) for (const side of [0,2]) {
+                if (i%width+side<width) walls.push(4*(i+n*width+side)+1);
+                if (Math.floor(i/width)%height+side<height) walls.push(4*(i+side*width+n)+2);
+            }
+            const sides=walls.filter(k=>fields.has(k));
+            if (caps.length<3 && sides.length!==8) {
+                if (gap || cells.some(n=>occupied[n])) break;
+                gap=true;
+                continue;
+            }
+            // One shared cylinder replaces the field sprites. Use a spare
+            // placement for the gap so the classic list stays untouched.
+            const slots=[...caps,...sides];
+            sections.set(slots.shift(),i);
+            if (gap) sections.set(slots.shift(),i-stride);
+            for (const k of slots) sections.set(k,-1);
+            gap=false;
+        }
+    }
+    return sections;
+}
+
 export function scene(pack, choice) {
     const layout = choice.startsWith('plan') ? pack.layouts[Number(choice.slice(4))] : null;
     const size = layout ? pack.chunk.map((n, i) => n * pack.size[i]) : pack.sectors[choice].size;
@@ -199,6 +241,8 @@ export function scene(pack, choice) {
     const records = [];
     const columns = new Set();
     const pads = new Map();
+    const fans = new Set(), fields = new Set();
+    const occupied = new Uint8Array(width*height*levels);
     for (const [key, dx, dy, dz] of layout || [[choice, 0, 0, 0]]) {
         const {records: cells, size: [w, h]} = pack.sectors[key];
         for (const cell of cells) {
@@ -208,8 +252,12 @@ export function scene(pack, choice) {
             const z = Math.floor(i / (w*h)) + dz * pack.chunk[2];
             const index=(z * height + y) * width + x;
             const [,model,,tag]=pack.parts[cell & 1023];
+            occupied[index]=1;
             if (tag==='06F31' || tag==='06F32') columns.add(index);
             if (tag[2]==='G' && pack.meshes[model].onPad!=null) pads.set(index,pack.meshes[model].onPad);
+            if (tag==='01G131') fans.add(index);
+            if (pack.meshes[model].field || ['15F60','15F61','15F62','15F64'].includes(tag))
+                fields.add(index*4+((cell>>8)&3));
             records.push(index * 1024 + (cell & 1023));
         }
     }
@@ -217,6 +265,7 @@ export function scene(pack, choice) {
     const classic = [], instances = [], batches = [];
     const floors = Array.from({length: levels}, () => new Map());
     const loose=pack.parts[768+220]?.[3]==='25F220' && looseParts(records,width,height);
+    const sections=liftSections(fields,fans,occupied,width,height);
     for (const record of Uint32Array.from(records).sort()) {
         const i = record >>> 10, kind = (record >> 8) & 3;
         const [sprite, model, transparent, tag] = pack.parts[record & 1023];
@@ -230,10 +279,18 @@ export function scene(pack, choice) {
         if (kind===3 && pads.has(i) && !columns.has(i)) shape=pads.get(i);
         if ((kind===1 && cell[0] && pads.has(i-1)) || (kind===2 && cell[1] && pads.has(i-width)))
             shape=pack.meshes[model].onPad ?? shape;
+        const section=sections.get(i*4+kind);
+        if (section===-1) shape=pack.joined;
+        else if (section!==undefined) {
+            shape=pack.tube;
+            cell[0]=section%width;
+            cell[1]=Math.floor(section/width)%height;
+            cell[2]=Math.floor(section/(width*height));
+        }
         const {texture,field}=pack.meshes[shape];
         if (field) cell[3] |= 4;
         if (texture) cell[3]=texture.sprite*8+kind;
-        const floor = floors[z];
+        const floor = floors[cell[2]];
         if (!floor.has(shape)) floor.set(shape, []);
         floor.get(shape).push(...cell);
     }

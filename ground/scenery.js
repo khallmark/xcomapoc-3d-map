@@ -314,6 +314,19 @@ export function liftField(out,tag,round=false) {
     return true;
 }
 
+// One 2×2 section per floor, anchored at the north-west cell. Use the
+// same 48 edges as the cone and leave the ends open between levels.
+export function liftTube(out) {
+    const start=out.length;
+    const point=(i,z)=>{
+        const a=(i%48)*Math.PI/24;
+        return [24+24*Math.cos(a),24+24*Math.sin(a),z];
+    };
+    for (let i=0;i<48;i++)
+        face(out,[point(i,0),point(i+1,0),point(i+1,20),point(i,20)],[24,24,10]);
+    tint(out,start,251);
+}
+
 // The same sprites also surround an open shaft without a floor pad.
 export function liftCollar(out,tag) {
     const point=(i,r,z)=>{

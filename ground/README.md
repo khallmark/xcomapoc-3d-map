@@ -147,9 +147,10 @@ in `SAUCER.PCK` and `VEHICLE.PCK` show the rear lights. The rear panels, glass,
 fins and trim are interpretations drawn with the tactical palette. These
 references aren't required at runtime.
 
-Of 1,772,234 placements across the 446 source sectors, 220,520 use these
-models. The rest use physical occupancy, then visibility masks, with 2,830
-falling back to textured planes when neither mask exists.
+The 446 source sectors have 1,772,234 sprite placements. The 3D view draws
+209,673 detailed model instances, counting a shared lift section once per
+floor. Other scenery uses physical occupancy, then visibility masks, with
+2,740 placements falling back to textured planes when neither mask exists.
 
 The 3D shader follows the artwork's 2:1 diagonals at high zoom. A light-space
 depth pass casts shadows through openings and under walkways. Changing the
@@ -169,12 +170,15 @@ The bronze columns have eight continuous flutes above a turned foot. The
 sprite supplies the patina. Gold and cool highlights approximate reflected
 light strips, so they move around the ribs as the camera turns.
 
-The 3D landing field forms a cone. Its diameter grows from 39 mask units
-at the fan's inner lip to 48 at the circular opening. The rising rings
-follow that slope. Open shafts without a fan keep their square openings.
-The near strips belong to adjacent wall slots and slope back into the shaft.
-The far strips are inferred from the near ones. A shared projected 2×2 dot
-pattern keeps the cap and sides aligned on turns. Six DOS frames at
+The 3D lift flares from 39 mask units across at the fan's inner lip to 48
+at the first ceiling, then keeps that diameter up the shaft. Rings and
+sparks travel the full distance even when Solo shows just one floor.
+Try Hydro-Farm sector 01, floors 1 through 10. The beam follows the cap
+tiles or a complete set of dotted walls. It can cross one empty level
+when the field resumes directly above it (Water Purifier 08). A second
+fan starts its own beam. Unconnected fields keep their original shape.
+
+A shared projected 2×2 dot pattern keeps the field aligned on turns. Six DOS frames at
 Cultivator Two (Hydro 01, floor 2) show the same points changing color in
 unison. The viewer cycles between the observed colors at the two-second
 period used by OpenApoc, not a measured DOS frame rate. In 3D, zoom in to
