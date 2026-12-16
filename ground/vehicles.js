@@ -13,6 +13,7 @@ const finishes = {
     rubber: [136,208,242,208],
     ruby: [87,165,253,216,215,113,216],
     cobalt: [204,202,111,10,8,6,10],
+    enamel: [77,85,85,85,85,155,12,150],
 };
 
 function panel(out, points, inside, coat, bottom, top, reverse) {
@@ -153,6 +154,13 @@ function flyer(out) {
         lamp(out,true,2,sign*16,7.5,3);
     }
     body(out,true,[[151,2,12,18],[172,6,10,19],[182,7,7,17],[188,5,7,14]]);
+    // The last two rows travel on a separate belt. Close off the back of
+    // that nose just inside the cut, hidden on a finished flyer.
+    body(out,true,[[144.5,32.5,2.2,17.8],[146,32.5,2.2,17.8]],0,false,'rubber');
+    for (const s of [-1,1]) {
+        body(out,true,[[144.3,11,4,16],[145,11,4,16]],s*14,false,'chrome');
+        for (let z=5;z<=14;z+=2) body(out,true,[[144.1,10,z,z+1],[145,10,z,z+1]],s*14,false,'rubber');
+    }
 }
 
 // The Autotrans reuses flat floor, roof and side panels. Keep the cargo
@@ -160,20 +168,26 @@ function flyer(out) {
 function autotrans(out) {
     body(out,true,[[6,32,3,16],[24,36,3,16],[120,36,3,16],[144,34,3,16],[174,32,3,15],[185,30,5,13],[190,10,5,11]],0,false,
          x=>x<=120?'green':undefined);
-    body(out,true,[[27,33,12,28],[32,34,12,32],[120,34,12,32],[135,32,12,31],[144,29,12,28]],0,false,
-         (x,edge)=>edge>1 && x<=120?'rubber':'green');
+    // The cargo wall ends behind the seat. A separate thin visor overhangs
+    // the open cockpit rather than closing the cab with a solid end cap.
+    body(out,true,[[27,33,12,28],[32,34,12,32],[120,34,12,32],[128,32,12,31]],0,false,
+         (x,edge)=>edge>1?'enamel':'green');
+    body(out,true,[[124,31,29,32],[134,29,29,31.5],[144,21,27,28]],0,false,'green');
+    body(out,true,[[127,24,15,27],[131,23,15,26]],0,false,'rubber');
     // The van over the service pit lacks 23F1/2. Its cab should be open
     // exactly where the windscreen clips into those two upper tiles.
-    body(out,true,[[144,23,20,28],[149,22,20,27],[155,18,20,24],[159,12,20,20.1]],0,true,'glass');
+    body(out,true,[[144,23,20,28],[149,22,20,26],[155,18,20,23],[159,12,20,20.1]],0,true,'glass');
     body(out,true,[[144,23,15,20],[154,21,15,20],[161,16,15,19],[166,6,15,16]],0,true);
     body(out,true,[[3,31,3,6],[11,36,2,6]],0,false,'chrome');
     body(out,true,[[26,25,16,27],[28,26,16,28]],0,false,'rubber');
     body(out,true,[[25,24,17,26],[27,24,17,26]],0,false,'green');
     body(out,true,[[24,1,16,27],[26,1,16,27]],0,false,'chrome');
     for (const s of [-1,1]) {
-        body(out,true,[[5,2,5,20],[24,4,3,19],[120,4,3,19],[136,4,3,15],[153,2,4,9]],s*37,false,'green');
-        body(out,true,[[5,1,19,20],[24,1,18,19],[120,1,18,19],[135,1,14,15]],s*38,false,'chrome');
-        body(out,true,[[134,4,15,30],[144,4,15,28],[153,2,15,17]],s*26,false,'green');
+        body(out,true,[[2,1,18,19.5],[13,3,4,19],[24,4,3,19],[120,4,3,19],
+             [132,4,4,18],[140,4,5,16],[146,3,7,13],[149,2,9,11]],s*37,false,x=>x<=13?'chrome':'enamel');
+        body(out,true,[[2,1,19,20],[24,1,18.6,19.6],[120,1,18.6,19.6],
+             [132,1,17.6,18.6],[140,1,15.6,16.6],[146,1,12.6,13.6],[149,1,10,11]],s*37,false,'chrome');
+        body(out,true,[[123,5,13,31],[132,5,15,31],[139,4,15,28],[145,3,15,22],[150,2,14,16]],s*27,false,'green');
         lamp(out,true,4,s*33,9,4);
     }
 }

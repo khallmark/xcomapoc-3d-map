@@ -47,21 +47,29 @@ const root=new URL('../build/ground-explorer/',import.meta.url);
 const {sets,palette}=JSON.parse(readFileSync(new URL('catalog.json',root)));
 for (const {id,title,group,count} of sets) {
     const pack=JSON.parse(gunzipSync(readFileSync(new URL(`${id}.gz`,root))));
-    const {vertices,atlas}=prepare(pack,palette);
+    const {vertices,atlas,rotor}=prepare(pack,palette);
     const options=choices(pack), maps=options.map(o=>scene(pack,o.key));
     const colors=full ? atlas.pixels : surfaces(atlas,vertices,maps);
     const views=maps.map(({size,batches},i)=>({
-        ...options[i],size,batches:batches.map(({start,count,copies,z})=>[start,count,copies,z])
+        ...options[i],size,batches:batches.map(({start,count,copies,z,glass,effect})=>{
+            const batch=[start,count,copies,z];
+            if (glass || effect) batch.push(!!glass);
+            if (effect) batch.push(effect);
+            return batch;
+        })
     }));
-    const metadata=Buffer.from(JSON.stringify({set:{id,title,group,count},views}));
+    const metadata=Buffer.from(JSON.stringify({set:{id,title,group,count},views,rotor}));
     const header=new Uint32Array([full ? 0x32444e47 : 0x31444e47,vertices.length,full ? colors.length/4 : colors.length,metadata.length]);
     const draws=maps.flatMap(m=>full ? [m.instances,m.classic] : [m.instances]);
     const buffers=[header,vertices,colors,...draws].map(a=>Buffer.from(a.buffer));
     const data=Buffer.concat([...buffers,metadata]);
     const check=decode(data.buffer.slice(data.byteOffset,data.byteOffset+data.length));
+    assert.deepEqual(check.rotor,rotor);
     if (full) assert.deepEqual(check.atlas,atlas);
     maps.forEach((map,i)=>{
         assert.deepEqual(check.views[i].instances,map.instances);
+        assert.deepEqual(check.views[i].batches.map(b=>b.glass),map.batches.map(b=>!!b.glass));
+        assert.deepEqual(check.views[i].batches.map(b=>b.effect),map.batches.map(b=>b.effect));
         if (full) assert.deepEqual(check.views[i].classic,map.classic);
     });
     const file=gzipSync(data);
